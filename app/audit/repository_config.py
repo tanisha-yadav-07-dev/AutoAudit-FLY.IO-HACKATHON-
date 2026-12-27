@@ -14,9 +14,9 @@ MAX_FILES = 10_000
 MAX_FILE_BYTES = 1_000_000
 ENV_REFERENCE_PATTERNS = (
     re.compile(r"process\.env\.([A-Z][A-Z0-9_]*)"),
-    re.compile(r"""process\.env\\[['"]([A-Z][A-Z0-9_]*)['"]\\]"""),
-    re.compile(r"""os\.getenv\\(['"]([A-Z][A-Z0-9_]*)['"]"""),
-    re.compile(r"""os\.environ\\[['"]([A-Z][A-Z0-9_]*)['"]\\]"""),
+    re.compile(r"""process\.env\[['"]([A-Z][A-Z0-9_]*)['"]\]"""),
+    re.compile(r"""os\.getenv\(['"]([A-Z][A-Z0-9_]*)['"]"""),
+    re.compile(r"""os\.environ\[['"]([A-Z][A-Z0-9_]*)['"]\]"""),
 )
 
 FRAMEWORKS = {
