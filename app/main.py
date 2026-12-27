@@ -1,6 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request, status
@@ -21,7 +21,8 @@ logger = logging.getLogger("autoaudit")
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     logger.info(
-        "AutoAudit API starting; audit execution remains disabled until isolated workers are configured"
+        "AutoAudit API starting; audit execution remains disabled "
+        "until isolated workers are configured"
     )
     yield
     logger.info("AutoAudit API shutting down")
@@ -32,7 +33,11 @@ app = FastAPI(
     version="0.1.0",
     docs_url="/docs" if settings.app_env == "development" and settings.enable_api_docs else None,
     redoc_url=None,
-    openapi_url="/openapi.json" if settings.app_env == "development" and settings.enable_api_docs else None,
+    openapi_url=(
+        "/openapi.json"
+        if settings.app_env == "development" and settings.enable_api_docs
+        else None
+    ),
     lifespan=lifespan,
 )
 
