@@ -2,7 +2,6 @@ from typing import Any
 
 from app.audit.viewports import ViewportProfile
 
-
 INVENTORY_SCRIPT = """
 () => {
   const normalize = (value) => (value || "").replace(/\\s+/g, " ").trim();
