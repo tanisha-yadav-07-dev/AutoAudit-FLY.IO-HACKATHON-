@@ -6,7 +6,6 @@ from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import HTTPException, status
 
-
 BLOCKED_SUFFIXES = (
     ".localhost",
     ".local",
