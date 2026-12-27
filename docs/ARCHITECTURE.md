@@ -9,8 +9,9 @@ It does not claim that a finite scan proves an application is bug-free or secure
 ## Inspection dimensions
 
 ### Browser and UX
-- Discover same-origin pages and reachable navigation paths.
-- Inventory buttons, links, inputs, forms, dialogs, menus and other interactive controls.
+- A viewport matrix and DOM evidence evaluator are implemented for overflow, unnamed controls, touch-target size and broken visible images.
+- Inventory buttons, links, inputs, forms, dialogs, menus and other interactive controls once a Playwright page is supplied.
+- Interaction planner classifies controls; it does not click them yet.
 - Record console errors, failed requests, redirects and runtime exceptions.
 - Test non-destructive interactions automatically.
 - Require explicit test accounts and sandbox mode before submitting forms or triggering state-changing actions.
@@ -24,8 +25,8 @@ Map:
 A UI symptom is not assigned a backend root cause until evidence links the layers. When source access or runtime traces are unavailable, label the cause as inferred or unknown.
 
 ### Source and backend inspection
-- Identify framework, language, package manager, build scripts and route structure.
-- Identify environment-variable names and configuration references without printing secret values.
+- Static repository configuration analysis identifies framework, language, package manager, build scripts, route indicators and environment-variable names without printing secret values.
+- Deep source-to-runtime tracing remains future work.
 - Detect likely backend services, database clients, auth providers and webhook handlers.
 - Inspect migrations, ORM schemas and access-control policies when repository access permits.
 - Never claim to know deployed environment values from source code alone.
@@ -69,11 +70,13 @@ Use a separate, disposable execution Sprite (or forked workspace) for untrusted 
 
 ## Current implementation status
 
-The current API is a foundation only:
-- Health endpoints.
+The current API and analysis modules are a foundation only:
+- Health endpoints and bounded request bodies.
+- Trusted-host/CORS configuration and security response headers.
 - Target URL preflight validation.
-- Request body size middleware.
-- Security response headers.
+- Responsive viewport profiles and DOM evidence evaluation (not yet wired to a live Playwright runner).
+- Static repository configuration analysis and safe interaction planning.
+- Fly GitHub connector metadata check (must be run inside a configured Sprite).
 - Audit creation intentionally returns `AUDIT_ENGINE_NOT_READY`.
 
 No browser scan, responsive assessment, source clone, vulnerability scan or repair is currently implemented.
