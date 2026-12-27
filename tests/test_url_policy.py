@@ -34,3 +34,9 @@ async def test_public_ip_url_is_normalized() -> None:
     target = await validate_public_http_url("https://1.1.1.1")
     assert target.normalized_url == "https://1.1.1.1/"
     assert target.hostname == "1.1.1.1"
+
+
+@pytest.mark.asyncio
+async def test_ipv6_public_url_is_bracketed() -> None:
+    target = await validate_public_http_url("https://[2606:4700:4700::1111]/")
+    assert target.normalized_url == "https://[2606:4700:4700::1111]/"
