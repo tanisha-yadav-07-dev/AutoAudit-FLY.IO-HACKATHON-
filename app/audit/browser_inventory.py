@@ -20,7 +20,9 @@ INVENTORY_SCRIPT = """
     const labelledText = labelledBy
       ? labelledBy.split(/\\s+/).map((id) => document.getElementById(id)?.innerText || "").join(" ")
       : "";
-    const label = element.labels ? Array.from(element.labels).map((item) => item.innerText).join(" ") : "";
+    const label = element.labels
+      ? Array.from(element.labels).map((item) => item.innerText).join(" ")
+      : "";
     return normalize(
       element.getAttribute("aria-label")
       || labelledText
@@ -32,13 +34,17 @@ INVENTORY_SCRIPT = """
     );
   };
   const controls = Array.from(document.querySelectorAll(
-    "button, a[href], input, select, textarea, [role='button'], [role='link'], [tabindex]:not([tabindex='-1'])"
+    "button, a[href], input, select, textarea, [role='button'], "
+    + "[role='link'], [tabindex]:not([tabindex='-1'])"
   )).filter(isVisible).map((element, index) => {
     const rect = element.getBoundingClientRect();
     const href = element instanceof HTMLAnchorElement ? new URL(element.href, location.href) : null;
     const selector = element.id
       ? "#" + CSS.escape(element.id)
-      : element.tagName.toLowerCase() + (element.getAttribute("name") ? "[name='" + element.getAttribute("name").replace(/'/g, "\\'") + "']" : "");
+      : element.tagName.toLowerCase()
+        + (element.getAttribute("name")
+          ? "[name='" + element.getAttribute("name").replace(/'/g, "\\'") + "']"
+          : "");
     return {
       index,
       tag: element.tagName.toLowerCase(),
@@ -61,7 +67,11 @@ INVENTORY_SCRIPT = """
     url: location.origin + location.pathname,
     title: document.title,
     readyState: document.readyState,
-    viewport: { width: window.innerWidth, height: window.innerHeight, devicePixelRatio: window.devicePixelRatio },
+    viewport: {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      devicePixelRatio: window.devicePixelRatio
+    },
     document: {
       scrollWidth: Math.max(root.scrollWidth, document.body?.scrollWidth || 0),
       clientWidth: root.clientWidth,
@@ -80,7 +90,9 @@ INVENTORY_SCRIPT = """
 """
 
 
-def evaluate_viewport_evidence(snapshot: dict[str, Any], profile: ViewportProfile) -> list[dict[str, Any]]:
+def evaluate_viewport_evidence(
+    snapshot: dict[str, Any], profile: ViewportProfile
+) -> list[dict[str, Any]]:
     """Turn measured browser facts into bounded, evidence-backed observations."""
     findings: list[dict[str, Any]] = []
     viewport_width = int(snapshot["viewport"]["width"])
@@ -97,7 +109,9 @@ def evaluate_viewport_evidence(snapshot: dict[str, Any], profile: ViewportProfil
                     "document_scroll_width": document_width,
                     "overflow_px": document_width - viewport_width,
                 },
-                "message": f"Document is {document_width - viewport_width}px wider than the viewport.",
+                "message": (
+                    f"Document is {document_width - viewport_width}px wider than the viewport."
+                ),
             }
         )
 
@@ -109,7 +123,10 @@ def evaluate_viewport_evidence(snapshot: dict[str, Any], profile: ViewportProfil
                 "code": "UNNAMED_INTERACTIVE_CONTROLS",
                 "severity": "medium",
                 "confidence": "high",
-                "evidence": {"count": len(unnamed), "selectors": [item["selector"] for item in unnamed[:20]]},
+                "evidence": {
+                    "count": len(unnamed),
+                    "selectors": [item["selector"] for item in unnamed[:20]],
+                },
                 "message": "Visible interactive controls have no detectable accessible name.",
             }
         )
@@ -138,7 +155,10 @@ def evaluate_viewport_evidence(snapshot: dict[str, Any], profile: ViewportProfil
                 "code": "BROKEN_VISIBLE_IMAGES",
                 "severity": "low",
                 "confidence": "high",
-                "evidence": {"count": len(broken_images), "alt_texts": [item.get("alt", "") for item in broken_images[:20]]},
+                "evidence": {
+                    "count": len(broken_images),
+                    "alt_texts": [item.get("alt", "") for item in broken_images[:20]],
+                },
                 "message": "One or more visible images did not load successfully.",
             }
         )
