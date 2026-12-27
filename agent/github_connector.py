@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 import httpx
 
 
-REPO_SLUG = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+REPO_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
 class ConnectorUnavailable(RuntimeError):
