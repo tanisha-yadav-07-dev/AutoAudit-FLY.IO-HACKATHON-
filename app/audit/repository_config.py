@@ -76,7 +76,9 @@ def _walk_files(root: Path) -> list[Path]:
                 ".env.example", ".env.sample", ".env.template"
             }:
                 continue
-            if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".zip", ".lock"}:
+            if path.suffix.lower() in {
+                ".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".zip", ".lock"
+            }:
                 continue
             found.append(path)
             if len(found) >= MAX_FILES:
