@@ -4,8 +4,8 @@ from urllib.parse import urlsplit
 
 
 HIGH_IMPACT_TERMS = re.compile(
-    r"\\b(delete|remove|pay|purchase|subscribe|send|book|checkout|publish|"
-    r"approve|transfer|invite|cancel|logout|reset|refund|submit)\\b",
+    r"\b(delete|remove|pay|purchase|subscribe|send|book|checkout|publish|"
+    r"approve|transfer|invite|cancel|logout|reset|refund|submit)\b",
     re.IGNORECASE,
 )
 
