@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
+from app.middleware.body_limit import BodyLimitMiddleware
 from app.schemas import HealthResponse, TargetValidationRequest, TargetValidationResponse
 from app.security.url_policy import validate_public_http_url
 
@@ -18,7 +19,9 @@ logger = logging.getLogger("autoaudit")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    logger.info("AutoAudit API starting; audit execution remains disabled until isolated workers are configured")
+    logger.info(
+        "AutoAudit API starting; audit execution remains disabled until isolated workers are configured"
+    )
     yield
     logger.info("AutoAudit API shutting down")
 
@@ -32,7 +35,6 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-
 if settings.cors_origins:
     app.add_middleware(
         CORSMiddleware,
@@ -43,26 +45,13 @@ if settings.cors_origins:
         expose_headers=["X-Request-ID"],
     )
 
+# Streaming limit also covers requests without a Content-Length header.
+app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_request_body_bytes)
+
 
 @app.middleware("http")
 async def request_safety_middleware(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or str(uuid4())
-    content_length = request.headers.get("content-length")
-    if content_length:
-        try:
-            if int(content_length) > settings.max_request_body_bytes:
-                return JSONResponse(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    content={"error": {"code": "REQUEST_TOO_LARGE", "message": "Request body too large."}},
-                    headers={"X-Request-ID": request_id},
-                )
-        except ValueError:
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content={"error": {"code": "INVALID_CONTENT_LENGTH", "message": "Invalid request."}},
-                headers={"X-Request-ID": request_id},
-            )
-
     response = await call_next(request)
     response.headers["X-Request-ID"] = request_id
     response.headers["X-Content-Type-Options"] = "nosniff"
