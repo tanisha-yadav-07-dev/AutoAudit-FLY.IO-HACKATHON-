@@ -17,7 +17,9 @@ class Settings(BaseSettings):
     app_env: Literal["development", "test", "production"] = "development"
     log_level: str = "INFO"
     api_prefix: str = "/v1"
-    allowed_hosts: list[str] = Field(default_factory=lambda: ["localhost", "127.0.0.1", "testserver"])
+    allowed_hosts: list[str] = Field(
+        default_factory=lambda: ["localhost", "127.0.0.1", "testserver"]
+    )
     cors_origins: list[str] = Field(default_factory=list)
     enable_api_docs: bool = False
     dns_lookup_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
