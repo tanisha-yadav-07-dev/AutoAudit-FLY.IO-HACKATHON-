@@ -42,7 +42,9 @@ def classify_control_for_testing(
             return {
                 "selector": selector,
                 "decision": "requires_explicit_action_approval",
-                "reason": "Control label suggests a potentially destructive or consequential action.",
+                "reason": (
+                    "Control label suggests a potentially destructive or consequential action."
+                ),
             }
 
     if control.get("inForm") or str(control.get("type", "")).lower() == "submit":
@@ -63,5 +65,8 @@ def classify_control_for_testing(
     return {
         "selector": selector,
         "decision": "sandbox_candidate",
-        "reason": "Eligible for a controlled test after a synthetic test account and action policy are configured.",
+        "reason": (
+            "Eligible for a controlled test after a synthetic test account "
+            "and action policy are configured."
+        ),
     }
