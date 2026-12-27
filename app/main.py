@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
@@ -34,6 +35,8 @@ app = FastAPI(
     openapi_url="/openapi.json" if settings.app_env == "development" and settings.enable_api_docs else None,
     lifespan=lifespan,
 )
+
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
 
 if settings.cors_origins:
     app.add_middleware(
