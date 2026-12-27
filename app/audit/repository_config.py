@@ -5,7 +5,6 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-
 IGNORED_DIRS = {
     ".git", ".next", ".venv", "venv", "node_modules", "dist", "build",
     "coverage", "__pycache__", ".pytest_cache",
