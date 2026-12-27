@@ -55,6 +55,8 @@ INVENTORY_SCRIPT = """
       disabled: Boolean(element.disabled) || element.getAttribute("aria-disabled") === "true",
       href: href ? href.origin + href.pathname : null,
       targetBlank: href ? element.target === "_blank" : false,
+      sameOrigin: href ? href.origin === location.origin : true,
+      inForm: Boolean(element.closest("form")),
       width: Math.round(rect.width),
       height: Math.round(rect.height),
       x: Math.round(rect.x),
