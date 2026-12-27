@@ -65,17 +65,23 @@ class GitHubConnector:
 
         url = f"{self.gateway_base_url}/repos/{full_name}"
         try:
-            with httpx.Client(timeout=httpx.Timeout(12.0, connect=4.0), follow_redirects=False) as client:
+            with httpx.Client(
+                timeout=httpx.Timeout(12.0, connect=4.0),
+                follow_redirects=False,
+            ) as client:
                 response = client.get(url, headers={"Accept": "application/vnd.github+json"})
         except httpx.HTTPError as exc:
             raise ConnectorUnavailable("GitHub connector request failed.") from exc
 
         if response.status_code in {401, 403}:
             raise ConnectorUnavailable(
-                "GitHub connector denied access. Check its repository scope and Sprite access policy."
+                "GitHub connector denied access. Check its repository scope "
+                "and Sprite access policy."
             )
         if response.status_code == 404:
-            raise ConnectorUnavailable("Repository was not found or is not accessible to this connector.")
+            raise ConnectorUnavailable(
+                "Repository was not found or is not accessible to this connector."
+            )
         if response.status_code != 200:
             raise ConnectorUnavailable(
                 f"GitHub connector returned HTTP {response.status_code}."
