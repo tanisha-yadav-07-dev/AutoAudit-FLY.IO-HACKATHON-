@@ -2,12 +2,8 @@ import json
 from typing import Any
 
 
-class BodyTooLarge(Exception):
-    pass
-
-
 class BodyLimitMiddleware:
-    """Enforce a streaming request-body cap, including chunked requests."""
+    """Buffer a bounded request body before handing it to the application."""
 
     def __init__(self, app: Any, max_bytes: int) -> None:
         self.app = app
@@ -29,29 +25,34 @@ class BodyLimitMiddleware:
                 await self._reject(send, status_code=400, code="INVALID_CONTENT_LENGTH")
                 return
 
-        consumed = 0
-        response_started = False
-
-        async def tracked_send(message: dict[str, Any]) -> None:
-            nonlocal response_started
-            if message["type"] == "http.response.start":
-                response_started = True
-            await send(message)
-
-        async def limited_receive() -> dict[str, Any]:
-            nonlocal consumed
+        chunks: list[bytes] = []
+        total = 0
+        while True:
             message = await receive()
-            if message["type"] == "http.request":
-                consumed += len(message.get("body", b""))
-                if consumed > self.max_bytes:
-                    raise BodyTooLarge
-            return message
+            if message["type"] == "http.disconnect":
+                return
+            if message["type"] != "http.request":
+                continue
+            chunk = message.get("body", b"")
+            total += len(chunk)
+            if total > self.max_bytes:
+                await self._reject(send)
+                return
+            chunks.append(chunk)
+            if not message.get("more_body", False):
+                break
 
-        try:
-            await self.app(scope, limited_receive, tracked_send)
-        except BodyTooLarge:
-            if not response_started:
-                await self._reject(tracked_send)
+        body = b"".join(chunks)
+        delivered = False
+
+        async def replay_body() -> dict[str, Any]:
+            nonlocal delivered
+            if delivered:
+                return {"type": "http.disconnect"}
+            delivered = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        await self.app(scope, replay_body, send)
 
     @staticmethod
     async def _reject(
