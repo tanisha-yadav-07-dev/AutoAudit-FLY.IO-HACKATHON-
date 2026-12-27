@@ -38,16 +38,29 @@ def _is_public_ip(value: str) -> bool:
     )
 
 
+async def _resolve_and_check_public(hostname: str, port: int, timeout: float) -> None:
+    loop = asyncio.get_running_loop()
+    records = await asyncio.wait_for(
+        loop.getaddrinfo(hostname, port, type=socket.SOCK_STREAM),
+        timeout=timeout,
+    )
+    addresses = {record[4][0] for record in records}
+    if not addresses:
+        raise ValueError("Hostname did not resolve")
+    if any(not _is_public_ip(address) for address in addresses):
+        raise ValueError("Hostname resolves to a non-public IP address")
+
+
 async def validate_public_http_url(
     raw_url: str,
     *,
     dns_timeout_seconds: float = 3.0,
 ) -> ValidatedTarget:
-    """Validate a URL before it is ever passed to an outbound worker.
+    """Preflight-check a public HTTP(S) target before queuing any work.
 
-    This is preflight validation, not a complete SSRF boundary. The eventual
-    browser worker must enforce destination restrictions at connection time
-    and on every redirect using an egress proxy/firewall.
+    This is not a complete SSRF boundary. The browser worker must enforce
+    destination restrictions at connection time and on every redirect with
+    network-level egress controls. DNS preflight alone cannot stop rebinding.
     """
     try:
         parts = urlsplit(raw_url)
@@ -58,42 +71,45 @@ async def validate_public_http_url(
             raise ValueError("URLs containing credentials are not allowed")
         if not parts.hostname:
             raise ValueError("A hostname is required")
-        if parts.port is not None and not 1 <= parts.port <= 65535:
+
+        port = parts.port or (443 if scheme == "https" else 80)
+        if not 1 <= port <= 65535:
             raise ValueError("Invalid port")
 
         hostname = parts.hostname.rstrip(".").encode("idna").decode("ascii").lower()
-        if hostname in {"localhost", "metadata.google.internal"} or hostname.endswith(BLOCKED_SUFFIXES):
+        if hostname == "localhost" or hostname == "metadata.google.internal":
+            raise ValueError("Local and internal hostnames are not allowed")
+        if hostname.endswith(BLOCKED_SUFFIXES):
             raise ValueError("Local and internal hostnames are not allowed")
 
         try:
             ipaddress.ip_address(hostname)
+        except ValueError:
+            await _resolve_and_check_public(hostname, port, dns_timeout_seconds)
+        else:
             if not _is_public_ip(hostname):
                 raise ValueError("Non-public IP addresses are not allowed")
-        except ValueError as exc:
-            if str(exc) == "Non-public IP addresses are not allowed":
-                raise
-            loop = asyncio.get_running_loop()
-            records = await asyncio.wait_for(
-                loop.getaddrinfo(
-                    hostname,
-                    parts.port or (443 if scheme == "https" else 80),
-                    type=socket.SOCK_STREAM,
-                ),
-                timeout=dns_timeout_seconds,
-            )
-            addresses = {record[4][0] for record in records}
-            if not addresses:
-                raise ValueError("Hostname did not resolve")
-            if any(not _is_public_ip(address) for address in addresses):
-                raise ValueError("Hostname resolves to a non-public IP address")
 
-        netloc = hostname
+        # IPv6 literals must be bracketed when reconstructed as a URL authority.
+        authority_host = f"[{hostname}]" if ":" in hostname else hostname
+        netloc = authority_host
         if parts.port is not None:
-            netloc = f"{hostname}:{parts.port}"
+            netloc = f"{authority_host}:{parts.port}"
         normalized = urlunsplit((scheme, netloc, parts.path or "/", parts.query, ""))
         return ValidatedTarget(normalized_url=normalized, hostname=hostname)
-    except (ValueError, UnicodeError, OSError, asyncio.TimeoutError, socket.gaierror) as exc:
+    except (ValueError, UnicodeError):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"code": "UNSAFE_OR_INVALID_TARGET", "message": str(exc)},
-        ) from exc
+            detail={
+                "code": "UNSAFE_OR_INVALID_TARGET",
+                "message": "The target URL is invalid or does not resolve exclusively to public addresses.",
+            },
+        ) from None
+    except (OSError, asyncio.TimeoutError, socket.gaierror):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "UNSAFE_OR_INVALID_TARGET",
+                "message": "The target hostname could not be resolved safely.",
+            },
+        ) from None
