@@ -48,8 +48,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def production_requires_explicit_hosts(self) -> "Settings":
-        if self.app_env == "production" and not self.allowed_hosts:
-            raise ValueError("ALLOWED_HOSTS must be configured in production")
+        local_defaults = {"localhost", "127.0.0.1", "testserver"}
+        if self.app_env == "production" and set(self.allowed_hosts).issubset(local_defaults):
+            raise ValueError(
+                "Set ALLOWED_HOSTS to the deployed hostname(s) in production."
+            )
         return self
 
 
