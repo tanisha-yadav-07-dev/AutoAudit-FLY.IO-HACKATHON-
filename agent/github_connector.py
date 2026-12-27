@@ -18,6 +18,17 @@ class ConnectorUnavailable(RuntimeError):
 class GitHubConnector:
     gateway_base_url: str
 
+    def __post_init__(self) -> None:
+        parsed = urlsplit(self.gateway_base_url)
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname != "api.sprites.dev"
+            or not parsed.path.startswith("/v1/gateway/")
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ConnectorUnavailable("Fly connector returned an unexpected gateway URL.")
+
     @classmethod
     def discover(cls) -> "GitHubConnector":
         """Discover the Fly-managed connector without reading or storing a token."""
@@ -44,16 +55,6 @@ class GitHubConnector:
         gateway = payload.get("connector", {}).get("gateway_base_url")
         if not isinstance(gateway, str):
             raise ConnectorUnavailable("Fly connector response did not include a gateway URL.")
-
-        parsed = urlsplit(gateway)
-        if (
-            parsed.scheme != "https"
-            or parsed.hostname != "api.sprites.dev"
-            or not parsed.path.startswith("/v1/gateway/")
-            or parsed.query
-            or parsed.fragment
-        ):
-            raise ConnectorUnavailable("Fly connector returned an unexpected gateway URL.")
 
         return cls(gateway_base_url=gateway.rstrip("/"))
 
