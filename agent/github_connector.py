@@ -38,7 +38,8 @@ class GitHubConnector:
             raise ConnectorUnavailable("sprite-env is not available in this Fly Sprite.")
 
         try:
-            result = subprocess.run(  # noqa: S603 - trusted Fly CLI, fixed argv, no shell or user input
+            # Trusted Fly image CLI; constant argv, no shell and no user-controlled arguments.
+            result = subprocess.run(  # noqa: S603
                 [executable, "connectors", "find", "github"],
                 check=True,
                 capture_output=True,
