@@ -1,5 +1,6 @@
 import json
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -32,9 +33,13 @@ class GitHubConnector:
     @classmethod
     def discover(cls) -> "GitHubConnector":
         """Discover the Fly-managed connector without reading or storing a token."""
+        executable = shutil.which("sprite-env")
+        if executable is None:
+            raise ConnectorUnavailable("sprite-env is not available in this Fly Sprite.")
+
         try:
             result = subprocess.run(
-                ["sprite-env", "connectors", "find", "github"],
+                [executable, "connectors", "find", "github"],
                 check=True,
                 capture_output=True,
                 text=True,
