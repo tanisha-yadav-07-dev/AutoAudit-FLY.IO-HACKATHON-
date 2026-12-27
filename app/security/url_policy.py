@@ -102,10 +102,13 @@ async def validate_public_http_url(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={
                 "code": "UNSAFE_OR_INVALID_TARGET",
-                "message": "The target URL is invalid or does not resolve exclusively to public addresses.",
+                "message": (
+                    "The target URL is invalid or does not resolve exclusively "
+                    "to public addresses."
+                ),
             },
         ) from None
-    except (OSError, asyncio.TimeoutError, socket.gaierror):
+    except (TimeoutError, OSError):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={
