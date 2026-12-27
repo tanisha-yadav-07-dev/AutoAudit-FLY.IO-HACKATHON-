@@ -58,7 +58,9 @@ Example policy shape for a worker whose only target host is `demo.example.com`:
 
     {
       "rules": [
-        {"include": "fly"},
+        {"domain": "api.sprites.dev", "action": "allow"},
+        {"domain": "pypi.org", "action": "allow"},
+        {"domain": "files.pythonhosted.org", "action": "allow"},
         {"domain": "demo.example.com", "action": "allow"},
         {"domain": "*", "action": "deny"}
       ]
