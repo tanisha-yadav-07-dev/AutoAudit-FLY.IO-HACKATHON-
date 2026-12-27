@@ -156,14 +156,23 @@ def analyze_repository_configuration(root_path: str | Path) -> dict[str, Any]:
             rls_enabled = rls_enabled or "ENABLE ROW LEVEL SECURITY" in upper
             rls_policies = rls_policies or "CREATE POLICY" in upper
 
-        lower_text = text.lower()
-        webhook_code = webhook_code or "webhook" in lower_text
-        csp_config = csp_config or "content-security-policy" in lower_text
-        cors_config = cors_config or "cors" in lower_text
-        security_headers = security_headers or any(
-            header in lower_text
-            for header in ("x-content-type-options", "strict-transport-security", "x-frame-options")
-        )
+        source_or_config = path.suffix.lower() in {
+            ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs",
+            ".go", ".java", ".rb", ".php", ".toml", ".json", ".yaml", ".yml",
+        }
+        if source_or_config:
+            lower_text = text.lower()
+            webhook_code = webhook_code or "webhook" in lower_text
+            csp_config = csp_config or "content-security-policy" in lower_text
+            cors_config = cors_config or "cors" in lower_text
+            security_headers = security_headers or any(
+                header in lower_text
+                for header in (
+                    "x-content-type-options",
+                    "strict-transport-security",
+                    "x-frame-options",
+                )
+            )
 
     detected_frameworks = sorted(
         label for package, label in FRAMEWORKS.items() if package in dependencies
