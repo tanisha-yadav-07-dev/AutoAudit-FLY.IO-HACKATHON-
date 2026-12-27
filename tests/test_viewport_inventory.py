@@ -5,7 +5,10 @@ from app.audit.viewports import VIEWPORT_PROFILES
 def test_viewport_matrix_covers_desktop_tablet_and_mobile() -> None:
     categories = {profile.category for profile in VIEWPORT_PROFILES}
     assert categories == {"desktop", "tablet", "mobile"}
-    assert min(profile.width for profile in VIEWPORT_PROFILES if profile.category == "mobile") == 320
+    mobile_widths = [
+        profile.width for profile in VIEWPORT_PROFILES if profile.category == "mobile"
+    ]
+    assert min(mobile_widths) == 320
 
 
 def test_overflow_is_reported_with_measured_evidence() -> None:
