@@ -23,9 +23,6 @@ jobs:
       - name: Install
         run: pip install -e ".[dev]"
       - name: Lint
-        run: |
-          ruff check --diff . || true
-          ruff check --fix .
-          ruff check .
+        run: ruff check .
       - name: Tests
         run: pytest -q
