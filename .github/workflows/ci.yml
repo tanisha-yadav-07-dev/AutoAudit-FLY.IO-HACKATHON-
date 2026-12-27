@@ -25,7 +25,6 @@ jobs:
       - name: Lint
         run: |
           ruff check --fix .
-          git diff --color=never
           ruff check .
       - name: Tests
         run: pytest -q
