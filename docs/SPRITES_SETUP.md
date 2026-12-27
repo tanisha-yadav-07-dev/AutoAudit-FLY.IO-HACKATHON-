@@ -45,6 +45,29 @@ Use two distinct execution roles:
 
 Do not run a target repository's install scripts in the orchestrator. The disposable worker must have deny-by-default network egress, resource/time limits, no production secrets, and a fresh filesystem or checkpoint for each audit.
 
-## 5. Current limitations
+## 5. Network egress policy
+
+A new Sprite has unrestricted outbound networking by default. Do not run untrusted repository code in that state.
+
+Set a deny-by-default policy from outside the Sprite (the Sprite cannot change its own policy). For each audit worker, allow only:
+- Fly's required connector/control-plane destinations.
+- Package registries required for the detected ecosystem, only during dependency installation.
+- The explicitly approved target hostname and any additional asset/API hostnames the owner approves.
+
+Example policy shape for a worker whose only target host is `demo.example.com`:
+
+    {
+      "rules": [
+        {"include": "fly"},
+        {"domain": "demo.example.com", "action": "allow"},
+        {"domain": "*", "action": "deny"}
+      ]
+    }
+
+Apply the policy using the Fly control plane/CLI from a trusted operator environment, not from the untrusted audit process. Verify both an allowed request and a denied request before executing repository code. Do not use the broad `defaults` preset for untrusted code. Fly's egress policy is host-enforced and can restrict domains, methods and paths; it is not a data-loss-prevention system, so allowed destinations still need scrutiny.
+
+Official guide: https://docs.fly.io/sprites/sprites-2/egress-policies
+
+## 6. Current limitations
 
 The initial GitHub connector integration only verifies connector access and reads repository metadata. Repository snapshotting/cloning, Playwright inspection and repair operations are not implemented yet. Do not represent them as available until they pass end-to-end tests.
