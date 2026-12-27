@@ -8,6 +8,7 @@
 | `APP_ENV` | No | `development`, `test` or `production`; defaults to development. |
 | `LOG_LEVEL` | No | Logging threshold. |
 | `API_PREFIX` | No | Versioned API prefix; defaults to `/v1`. |
+| `ALLOWED_HOSTS` | Production | Comma-separated exact API hostnames accepted by the Host header middleware. Configure the deployed Fly hostname. Never use `*`. |
 | `CORS_ORIGINS` | For browser UI | Comma-separated exact frontend origins. Never use `*`. |
 | `ENABLE_API_DOCS` | No | Enables Swagger only in development. |
 | `DNS_LOOKUP_TIMEOUT_SECONDS` | No | DNS preflight timeout, 0–10 seconds. |
