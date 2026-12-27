@@ -19,7 +19,12 @@ def test_form_submission_is_not_run_against_live_target() -> None:
 
 def test_external_navigation_is_skipped() -> None:
     result = classify_control_for_testing(
-        {"selector": "a#external", "name": "External", "href": "https://other.example", "sameOrigin": False},
+        {
+            "selector": "a#external",
+            "name": "External",
+            "href": "https://other.example",
+            "sameOrigin": False,
+        },
         disposable_environment=True,
     )
     assert result["decision"] == "skip"
