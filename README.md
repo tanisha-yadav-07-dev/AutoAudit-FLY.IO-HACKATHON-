@@ -23,6 +23,8 @@ Not yet implemented:
 - Repair generation, approval workflow and GitHub pull requests.
 - Durable audit queue, worker isolation and audit UI.
 
+CI runs Ruff and pytest on pushes and pull requests. The initial implementation is developed on `feat/secure-audit-foundation`; merge only after required checks pass.
+
 ## Security model
 
 - A submitted URL is untrusted input.
