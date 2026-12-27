@@ -48,7 +48,7 @@ class BodyLimitMiddleware:
         async def replay_body() -> dict[str, Any]:
             nonlocal delivered
             if delivered:
-                return {"type": "http.disconnect"}
+                return await receive()
             delivered = True
             return {"type": "http.request", "body": body, "more_body": False}
 
