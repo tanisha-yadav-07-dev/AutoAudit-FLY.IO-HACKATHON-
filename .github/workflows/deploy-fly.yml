@@ -39,9 +39,9 @@ jobs:
 
       - name: Install pinned flyctl
         if: steps.credential.outputs.available == 'true'
-        uses: superfly/flyctl-actions/setup-flyctl@v1.5
+        uses: superfly/flyctl-actions/setup-flyctl@fc53c09
         with:
-          version: 0.5.19
+          version: 0.5.5
 
       - name: Deploy root Fly app configuration
         if: steps.credential.outputs.available == 'true'
