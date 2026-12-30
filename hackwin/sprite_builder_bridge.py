@@ -5,6 +5,7 @@ import re
 import urllib.error
 import urllib.request
 
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -24,7 +25,7 @@ def main():
         task = json.loads(payload)
         if not isinstance(task, dict) or set(task) != {"archive_b64", "code_digest"}:
             raise ValueError("invalid task schema")
-    except Exception:
+    except (ValueError, TypeError, json.JSONDecodeError):
         raise SystemExit("invalid test task") from None
     request = urllib.request.Request(
         url,
