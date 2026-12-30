@@ -39,6 +39,7 @@ export HW_ADMIN_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsa
 export HW_SESSION_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
 export HW_ALLOWED_HOSTS="127.0.0.1,localhost"
 export PORT=8080
+export HW_BIND=127.0.0.1
 export VAULT_PATH="$PWD/private/vault.enc"
 export BRAIN_PATH="$PWD/private/brain.db"
 export WORKSPACE="$PWD/workspace"
