@@ -1,6 +1,6 @@
 """One-time, idempotent bootstrap for the Sprites 2 Playwright template and grant.
 
-Run with SPRITES_API_TOKEN and SPRITES_WORKER_SHARED_TOKEN set in a secure shell.
+Run with SPRITES_ADMIN_API_TOKEN and SPRITES_WORKER_SHARED_TOKEN set in a secure shell.
 Never pass either value as a command-line argument or commit it.
 """
 import base64
@@ -100,7 +100,7 @@ def main():
         8090,
         ["python", "/opt/hackwin/sprite_tester_service.py", "--serve"],
         "Private Playwright test runner. POST /run with {archive_b64, code_digest}; requires Bearer HMAC token.",
-        {"HW_WORKER_CREDENTIAL_PATH": str(Path("/opt/hackwin/private") / "worker.key")},
+        {"HW_WORKER_CREDENTIAL_PATH": str(pathlib.Path("/opt/hackwin/private") / "worker.key")},
     )
     probe = client.exec(
         TEMPLATE,
