@@ -95,7 +95,9 @@ class SpritesClient:
             events = []
             for line in text.splitlines():
                 try:
-                    events.append(json.loads(line))
+                    event = json.loads(line)
+                    if isinstance(event, dict):
+                        events.append(event)
                 except json.JSONDecodeError:
                     continue
             if not events:
@@ -103,6 +105,32 @@ class SpritesClient:
             errors = [e for e in events if e.get("type") == "error" or e.get("error")]
             if errors:
                 raise SpritesError("Sprites API operation failed")
+            if path.endswith("/exec"):
+                stdout, stderr, final = [], [], {}
+                for event in events:
+                    kind = event.get("type")
+                    data = event.get("data", "")
+                    if kind == "stdout":
+                        if event.get("encoding") == "base64":
+                            try:
+                                data = base64.b64decode(data, validate=True).decode("utf-8", errors="replace")
+                            except (ValueError, TypeError):
+                                raise SpritesError("Sprites exec returned invalid stdout") from None
+                        stdout.append(str(data))
+                    elif kind == "stderr":
+                        if event.get("encoding") == "base64":
+                            try:
+                                data = base64.b64decode(data, validate=True).decode("utf-8", errors="replace")
+                            except (ValueError, TypeError):
+                                raise SpritesError("Sprites exec returned invalid stderr") from None
+                        stderr.append(str(data))
+                    elif kind == "exec":
+                        final = event
+                if not final:
+                    raise SpritesError("Sprites exec did not return a final exit status")
+                final["stdout"] = "".join(stdout)
+                final["stderr"] = "".join(stderr)
+                return final
             return events[-1]
 
     def get_sprite(self, sprite):
@@ -255,7 +283,7 @@ class SpritesClient:
                 "env": env or {},
                 "timeout_ms": min(max(int(timeout_ms), 1000), 600000),
                 "max_output_bytes": MAX_OUTPUT,
-                "stream": False,
+                "stream": True,
             },
         )
 
