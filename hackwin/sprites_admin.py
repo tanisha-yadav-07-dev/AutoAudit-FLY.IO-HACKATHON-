@@ -1,0 +1,95 @@
+"""One-time, idempotent bootstrap for the Sprites 2 Playwright template and grant.
+
+Run with SPRITES_API_TOKEN and SPRITES_WORKER_SHARED_TOKEN set in a secure shell.
+Never pass either value as a command-line argument or commit it.
+"""
+import base64
+import json
+import os
+import pathlib
+import sys
+
+import sprites_runtime as sr
+
+TEMPLATE = os.environ.get("SPRITES_TESTER_TEMPLATE", "hw-playwright-template")
+BUILDER = os.environ.get("SPRITES_BUILDER_SPRITE", "mcp-flyhack-docker-verify")
+IMAGE = sr.PLAYWRIGHT_IMAGE
+TOKEN = os.environ.get("SPRITES_WORKER_SHARED_TOKEN", "")
+
+def stdout(result):
+    value = result.get("stdout", "") if isinstance(result, dict) else ""
+    return "".join(value) if isinstance(value, list) else str(value)
+
+def main():
+    if len(TOKEN) < 32:
+        raise SystemExit("SPRITES_WORKER_SHARED_TOKEN must be at least 32 characters")
+    client = sr.SpritesClient()
+    names = {item.get("name") for item in client.list_sprites()}
+    if TEMPLATE not in names:
+        client.create_sprite(TEMPLATE, IMAGE, ["hw-tester"], ephemeral=False)
+    else:
+        # Do not silently replace an existing image or its filesystem.
+        print("Template already exists; preserving its image and disk.")
+    source = pathlib.Path(__file__).resolve().parent
+    bundle = {
+        "sprite_tester_service.py": (source / "sprite_tester_service.py").read_text(),
+        "qa.py": (source / "qa.py").read_text(),
+        "clicker.py": (source / "clicker.py").read_text(),
+    }
+    archive = sr.make_project_archive(bundle)
+    write_script = (
+        "import os,base64,zipfile,io,pathlib; "
+        "root=pathlib.Path('/opt/hackwin'); root.mkdir(parents=True,exist_ok=True); "
+        "z=zipfile.ZipFile(io.BytesIO(base64.b64decode(os.environ['HW_TEMPLATE_BUNDLE']))); "
+        "[(root / n).write_bytes(z.read(n)) for n in z.namelist()]; "
+        "p=root/'private'; p.mkdir(mode=0o700,exist_ok=True); "
+        "(p/'worker.token').write_text(os.environ['HW_WORKER_TOKEN']); "
+        "os.chmod(p/'worker.token',0o600)"
+    )
+    result = client.exec(
+        TEMPLATE,
+        ["python", "-c", write_script],
+        {
+            "HW_TEMPLATE_BUNDLE": base64.b64encode(archive).decode(),
+            "HW_WORKER_TOKEN": TOKEN,
+        },
+    )
+    if result.get("exit_status") not in (0, None):
+        raise SystemExit("Could not install the Tester worker into its template")
+    client.set_service(
+        TEMPLATE,
+        "test-runner",
+        8090,
+        ["python", "/opt/hackwin/sprite_tester_service.py", "--serve"],
+        "Private Playwright test runner. POST /run with {archive_b64, code_digest}; requires Bearer HMAC token.",
+        {"HW_WORKER_TOKEN_FILE": "/opt/hackwin/private/worker.token"},
+    )
+    checkpoint = client.checkpoint(TEMPLATE, "hackathon-win-playwright-deps-ready")
+    checkpoint_id = checkpoint.get("id") or checkpoint.get("checkpoint", {}).get("id")
+    if not checkpoint_id:
+        raise SystemExit("Checkpoint was not confirmed; inspect template checkpoints before retrying")
+    client.update_sprite_labels(BUILDER, add_labels=["hw-builder"])
+    bridge = pathlib.Path(__file__).resolve().parent / "sprite_builder_bridge.py"
+    encoded_bridge = base64.b64encode(bridge.read_bytes()).decode()
+    install_bridge = (
+        "import os,base64,pathlib; p=pathlib.Path('/opt/hackwin'); p.mkdir(parents=True,exist_ok=True); "
+        "(p/'sprite_builder_bridge.py').write_bytes(base64.b64decode(os.environ['HW_BRIDGE_B64']))"
+    )
+    client.exec(BUILDER, ["python3", "-c", install_bridge], {"HW_BRIDGE_B64": encoded_bridge})
+    grant = client.create_service_grant(
+        "hw-builder-to-tester",
+        "test-runner",
+        "hw-builder",
+        "hw-tester",
+    )
+    print(json.dumps({
+        "template": TEMPLATE,
+        "image": IMAGE,
+        "checkpoint_id": checkpoint_id,
+        "builder_sprite": BUILDER,
+        "service_grant": grant.get("id", "created"),
+        "ephemeral_forks": True,
+    }, indent=2))
+
+if __name__ == "__main__":
+    main()
