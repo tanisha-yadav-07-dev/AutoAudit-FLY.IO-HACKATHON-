@@ -1,4 +1,6 @@
 *
 !*.py
+test_security.py
+runner_integration_test.py
 !requirements.txt
 !start.sh
