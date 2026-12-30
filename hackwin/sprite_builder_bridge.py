@@ -37,7 +37,7 @@ def main():
         },
     )
     try:
-        with OPENER.open(request, timeout=620) as response:
+        with OPENER.open(request, timeout=620) as response:  # nosec B310 - strict private .sprite.internal URL allowlist
             raw = response.read(9 * 1024 * 1024 + 1)
             if len(raw) > 9 * 1024 * 1024:
                 raise ValueError("tester response too large")
