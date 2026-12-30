@@ -291,7 +291,7 @@ class SpritesClient:
 
     def delete_sprite(self, sprite):
         self._name(sprite)
-        return self.request("DELETE", "/sprites/%s" % sprite)
+        return self.request("DELETE", f"/sprites/{sprite}")
 
 
 def make_project_archive(files):
@@ -377,12 +377,23 @@ def run_remote_qa(files, template, checkpoint_id, evidence_dir):
             if len(raw) > 6 * 1024 * 1024:
                 raise SpritesError("Tester evidence exceeded the size limit")
             os.makedirs(evidence_dir, mode=0o700, exist_ok=True)
+            if os.path.islink(evidence_dir):
+                raise SpritesError("Evidence directory must not be a symbolic link")
             target = os.path.join(evidence_dir, "playwright-evidence.zip")
-            with open(target + ".tmp", "wb") as handle:
-                handle.write(raw)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(target + ".tmp", target)
+            temporary_path = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="wb", dir=evidence_dir, prefix=".evidence-", delete=False
+                ) as handle:
+                    temporary_path = handle.name
+                    handle.write(raw)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temporary_path, target)
+                temporary_path = None
+            finally:
+                if temporary_path and os.path.exists(temporary_path):
+                    os.unlink(temporary_path)
             with zipfile.ZipFile(io.BytesIO(raw)) as evidence_zip:
                 names = set(evidence_zip.namelist())
                 if names != {"mobile.jpg", "tablet.jpg", "desktop.jpg"} or evidence_zip.testzip():
