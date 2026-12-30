@@ -133,83 +133,83 @@ def run_project(archive_b64=None, expected=None):
             close_fds=True,
             start_new_session=True,
         )
-        try:
-            app_ready = True
             try:
-                wait_ready(proc)
-            except RuntimeError:
-                app_ready = False
-                report["fails"].append("generated app failed to start or did not bind to the required local port")
-            if app_ready:
-                import clicker
-                import qa
+                app_ready = True
                 try:
-                    report.update(qa.run(3000))
-                    report["fails"].extend(clicker.run(3000))
-                except Exception:  # noqa: BLE001 - generated app failures must become a failed report
-                    report["fails"].append("HTTP smoke tests could not complete")
-            from playwright.sync_api import Error as PlaywrightError
-            from playwright.sync_api import sync_playwright
-            with sync_playwright() as p:
-                browser = p.chromium.launch()
-                for width, label in ((375, "mobile"), (768, "tablet"), (1440, "desktop")):
-                    page = browser.new_page(
-                        viewport={"width": width, "height": 900},
-                        service_workers="block",
-                    )
-                    page.route(
-                        "**/*",
-                        lambda route: route.continue_()
-                        if route.request.url.startswith("http://127.0.0.1:3000/")
-                        else route.abort(),
-                    )
-                    page.on(
-                        "pageerror",
-                        lambda _error, current=label: report["fails"].append(
-                            f"browser page error at {current}"
-                        ),
-                    )
-                    if app_ready:
-                        try:
-                            page.goto(
-                                "http://127.0.0.1:3000/",
-                                wait_until="networkidle",
-                                timeout=15000,
-                            )
-                        except PlaywrightError:
-                            report["fails"].append(f"page did not load at {label}")
-                            page.set_content("<main><h1>Local application did not load</h1></main>")
-                    else:
-                        page.set_content("<main><h1>Generated application failed to start</h1></main>")
-                    if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
-                        report["fails"].append(f"horizontal overflow at {label}")
-                    page.screenshot(
-                        path=os.path.join(evidence, label + ".jpg"),
-                        full_page=True,
-                        type="jpeg",
-                        quality=65,
-                    )
-                    report["screenshots"].append(label + ".jpg")
-                    page.close()
-                browser.close()
-            report["passed"] = not report["fails"]
-        finally:
-            if proc.poll() is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGTERM)
-                    proc.wait(timeout=3)
-                except ProcessLookupError:
-                    pass
-                except (OSError, subprocess.TimeoutExpired):
+                    wait_ready(proc)
+                except RuntimeError:
+                    app_ready = False
+                    report["fails"].append("generated app failed to start or did not bind to the required local port")
+                if app_ready:
+                    import clicker
+                    import qa
                     try:
-                        os.killpg(proc.pid, signal.SIGKILL)
+                        report.update(qa.run(3000))
+                        report["fails"].extend(clicker.run(3000))
+                    except Exception:  # noqa: BLE001 - generated app failures must become a failed report
+                        report["fails"].append("HTTP smoke tests could not complete")
+                from playwright.sync_api import Error as PlaywrightError
+                from playwright.sync_api import sync_playwright
+                with sync_playwright() as p:
+                    browser = p.chromium.launch()
+                    for width, label in ((375, "mobile"), (768, "tablet"), (1440, "desktop")):
+                        page = browser.new_page(
+                            viewport={"width": width, "height": 900},
+                            service_workers="block",
+                        )
+                        page.route(
+                            "**/*",
+                            lambda route: route.continue_()
+                            if route.request.url.startswith("http://127.0.0.1:3000/")
+                            else route.abort(),
+                        )
+                        page.on(
+                            "pageerror",
+                            lambda _error, current=label: report["fails"].append(
+                                f"browser page error at {current}"
+                            ),
+                        )
+                        if app_ready:
+                            try:
+                                page.goto(
+                                    "http://127.0.0.1:3000/",
+                                    wait_until="networkidle",
+                                    timeout=15000,
+                                )
+                            except PlaywrightError:
+                                report["fails"].append(f"page did not load at {label}")
+                                page.set_content("<main><h1>Local application did not load</h1></main>")
+                        else:
+                            page.set_content("<main><h1>Generated application failed to start</h1></main>")
+                        if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
+                            report["fails"].append(f"horizontal overflow at {label}")
+                        page.screenshot(
+                            path=os.path.join(evidence, label + ".jpg"),
+                            full_page=True,
+                            type="jpeg",
+                            quality=65,
+                        )
+                        report["screenshots"].append(label + ".jpg")
+                        page.close()
+                    browser.close()
+                report["passed"] = not report["fails"]
+            finally:
+                if proc.poll() is None:
+                    try:
+                        os.killpg(proc.pid, signal.SIGTERM)
                         proc.wait(timeout=3)
-                    except (OSError, subprocess.TimeoutExpired, ProcessLookupError):
-                        proc.kill()
-                        proc.wait(timeout=3)
-            log_handle.flush()
-            log_handle.close()
-        # Keep only the final 64 KiB of generated-app output in the evidence archive.
+                    except ProcessLookupError:
+                        pass
+                    except (OSError, subprocess.TimeoutExpired):
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                            proc.wait(timeout=3)
+                        except (OSError, subprocess.TimeoutExpired, ProcessLookupError):
+                            proc.kill()
+                            proc.wait(timeout=3)
+                log_handle.flush()
+                log_handle.close()
+            # Keep only the final 64 KiB of generated-app output in the evidence archive.
         with open(log_path, "rb+") as handle:
             handle.seek(0, os.SEEK_END)
             log_size = handle.tell()
