@@ -17,11 +17,13 @@ from pathlib import PurePosixPath
 
 API_ROOT = "https://api.sprites.dev/v1"
 
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
 API_OPENER = urllib.request.build_opener(NoRedirect)
+
 API_VERSION = "2026-12-01"
 PLAYWRIGHT_IMAGE = "mcr.microsoft.com/playwright/python:v1.66.0-noble"
 MAX_ARCHIVE = 4 * 1024 * 1024
