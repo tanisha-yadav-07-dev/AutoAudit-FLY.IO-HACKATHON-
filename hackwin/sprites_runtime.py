@@ -120,7 +120,7 @@ class SpritesClient:
         }
         return self.request("POST", "/sprites", payload)
 
-    def set_service(self, sprite, service_name, port, argv, description):
+    def set_service(self, sprite, service_name, port, argv, description, env=None):
         self._name(sprite)
         if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?", service_name):
             raise ValueError("Invalid service name")
@@ -134,10 +134,22 @@ class SpritesClient:
             {
                 "description": description[:500],
                 "endpoint": {"port": port},
-                "process": {"argv": argv, "cwd": "/opt/hackwin"},
+                "process": {"argv": argv, "cwd": "/opt/hackwin", "env": env or {}},
                 "restart": "always",
                 "stop_grace_ms": 10000,
             },
+        )
+
+    def update_sprite_labels(self, sprite, add_labels=None, remove_labels=None):
+        self._name(sprite)
+        add_labels = add_labels or []
+        remove_labels = remove_labels or []
+        for label in add_labels + remove_labels:
+            if not isinstance(label, str) or not re.fullmatch(r"[a-z0-9-]{1,48}", label):
+                raise ValueError("Invalid Sprite label")
+        return self.request(
+            "PUT", "/sprites/%s" % sprite,
+            {"add_labels": add_labels, "remove_labels": remove_labels},
         )
 
     def checkpoint(self, sprite, comment):
@@ -237,35 +249,45 @@ def make_project_archive(files):
 
 
 def run_remote_qa(files, template, checkpoint_id, evidence_dir):
-    """Run a clean Playwright test fork; evidence is returned before the fork is deleted."""
+    """Run Playwright through a private Builder→Tester service grant on an ephemeral fork."""
     client = SpritesClient()
     template = client._name(template)
+    builder = client._name(os.environ.get("SPRITES_BUILDER_SPRITE", ""))
+    shared_token = os.environ.get("SPRITES_WORKER_SHARED_TOKEN", "")
+    if len(shared_token) < 32:
+        raise SpritesNotConfigured("SPRITES_WORKER_SHARED_TOKEN is not configured")
     archive = make_project_archive(files)
     digest = hashlib.sha256(json.dumps(files, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     worker = "hw-test-" + uuid.uuid4().hex[:12]
     created = False
     try:
+        # The fork inherits the template's private test-runner service and hw-tester label.
         client.fork(template, checkpoint_id, worker, ephemeral=True)
         created = True
-        result = client.exec(
-            worker,
-            ["python", "/opt/hackwin/sprite_tester_service.py", "--run"],
+        task = {
+            "archive_b64": base64.b64encode(archive).decode("ascii"),
+            "code_digest": digest,
+        }
+        bridge = client.exec(
+            builder,
+            ["python3", "/opt/hackwin/sprite_builder_bridge.py"],
             {
-                "HW_PROJECT_ARCHIVE_B64": base64.b64encode(archive).decode("ascii"),
-                "HW_EXPECTED_CODE_DIGEST": digest,
+                "HW_TASK_B64": base64.b64encode(json.dumps(task, separators=(",", ":")).encode()).decode("ascii"),
+                "HW_TESTER_URL": "http://test-runner--%s.sprite.internal/run" % worker,
+                "HW_WORKER_TOKEN": shared_token,
             },
         )
-        stdout = result.get("stdout", "") if isinstance(result, dict) else ""
+        stdout = bridge.get("stdout", "") if isinstance(bridge, dict) else ""
         if isinstance(stdout, list):
             stdout = "".join(str(x) for x in stdout)
         if not isinstance(stdout, str) or not stdout.strip():
-            raise SpritesError("Remote Tester returned no result")
+            raise SpritesError("Builder bridge returned no Tester result")
         try:
             report = json.loads(stdout.strip().splitlines()[-1])
         except json.JSONDecodeError:
-            raise SpritesError("Remote Tester returned an invalid report") from None
+            raise SpritesError("Builder bridge returned an invalid Tester report") from None
         if report.get("code_digest") != digest or not isinstance(report.get("fails"), list):
-            raise SpritesError("Remote Tester evidence did not match the submitted code")
+            raise SpritesError("Tester evidence did not match the submitted code")
         evidence = report.pop("evidence_b64", "")
         if evidence:
             raw = base64.b64decode(evidence, validate=True)
@@ -286,5 +308,5 @@ def run_remote_qa(files, template, checkpoint_id, evidence_dir):
             try:
                 client.delete_sprite(worker)
             except SpritesError:
-                # A failed cleanup is surfaced through the Sprite inventory and can be retried.
+                # Keep the test result; cleanup can be retried from Sprite inventory.
                 pass
