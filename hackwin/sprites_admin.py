@@ -87,6 +87,13 @@ def main():
     )
     if result.get("exit_status") not in (0, None):
         raise SystemExit("Could not install the Tester worker into its template")
+    isolation = client.exec(
+        TEMPLATE,
+        ["sh", "-lc", "command -v setpriv && command -v prlimit"],
+        timeout_ms=15000,
+    )
+    if isolation.get("exit_status", 0) != 0:
+        raise SystemExit("Playwright image is missing util-linux setpriv/prlimit; rebuild the template image with util-linux.")
     client.set_service(
         TEMPLATE,
         "test-runner",
