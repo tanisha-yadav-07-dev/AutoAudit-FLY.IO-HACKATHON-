@@ -1,0 +1,20 @@
+# Dedicated isolated Tester image. Keep this separate from the public dashboard image.
+FROM mcr.microsoft.com/playwright/python:v1.66.0-noble
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /opt/hackwin
+
+COPY qa.py clicker.py sprite_tester_service.py ./
+
+RUN groupadd --system hwtest \
+    && useradd --system --gid hwtest --create-home --shell /usr/sbin/nologin hwtest \
+    && chown -R hwtest:hwtest /opt/hackwin \
+    && chmod 0750 /opt/hackwin \
+    && chmod 0640 /opt/hackwin/*.py
+
+USER hwtest
+EXPOSE 8090
+CMD ["python", "/opt/hackwin/sprite_tester_service.py", "--serve"]
