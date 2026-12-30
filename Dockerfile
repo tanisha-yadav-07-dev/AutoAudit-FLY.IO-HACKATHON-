@@ -6,10 +6,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# The app's supervisor uses setpriv; Playwright installs the matching Chromium
-# build and its required system libraries for the pinned Python package.
+# libatomic1 is required by Playwright's bundled Node.js driver on Debian slim.
+# util-linux provides setpriv for the isolated web-process privilege drop.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends passwd util-linux ca-certificates \
+    && apt-get install -y --no-install-recommends passwd util-linux ca-certificates libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY hackwin/requirements.txt ./requirements.txt
