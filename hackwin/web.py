@@ -26,9 +26,14 @@ ALLOWED_HOSTS = {
     for x in os.environ.get("HW_ALLOWED_HOSTS", "").split(",")
     if x.strip()
 }
-if len(PASSWORD) < 16 or len(SESSION_KEY) < 32 or not ALLOWED_HOSTS:
-    raise SystemExit(
-        "Set HW_ADMIN_PASSWORD (16+ chars), HW_SESSION_KEY (32+ chars), and HW_ALLOWED_HOSTS before starting the web console."
+CONFIGURED = len(PASSWORD) >= 16 and len(SESSION_KEY) >= 32 and bool(ALLOWED_HOSTS)
+if not CONFIGURED:
+    # Keep the HTTP service alive so Fly health checks and the browser receive
+    # a clear setup page instead of a proxy 502. Authentication stays disabled.
+    print(
+        "SECURITY CONFIGURATION REQUIRED: set HW_ADMIN_PASSWORD, HW_SESSION_KEY, "
+        "and HW_ALLOWED_HOSTS in Fly secrets. Authenticated routes remain disabled.",
+        flush=True,
     )
 
 brain = Brain(os.environ.get("BRAIN_PATH", "brain.db"))
@@ -198,7 +203,6 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 15
     server_version = "HackathonWin"
     sys_version = ""
-
     def log_message(self, fmt, *args):
         # Never log request bodies, cookies, credentials, or query values.
         print(
@@ -239,6 +243,34 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def send_page(self):
+        if not CONFIGURED:
+            body = (
+                b"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+                b"<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                b"<meta name='color-scheme' content='dark'><title>Hackathon Win - Setup required</title>"
+                b"<style>body{margin:0;min-height:100vh;display:grid;place-items:center;"
+                b"background:#090d14;color:#edf2f8;font:16px system-ui;padding:24px}"
+                b"main{max-width:620px;background:#111925;border:1px solid #344458;"
+                b"border-radius:16px;padding:28px}h1{font-size:26px}p,li{color:#b7c5d5;line-height:1.6}"
+                b"code{color:#9bdcff}</style></head><body><main><h1>Workspace setup required</h1>"
+                b"<p>The web service is running, but secure sign-in is unavailable until the owner "
+                b"configures the required Fly.io secrets.</p><ul><li><code>HW_ADMIN_PASSWORD</code> "
+                b"(at least 16 characters)</li><li><code>HW_SESSION_KEY</code> (at least 32 characters)</li>"
+                b"<li><code>HW_ALLOWED_HOSTS</code> (hostname: <code>hack-win.fly.dev</code>)</li></ul>"
+                b"<p>No default password or public setup route is enabled. The private workspace remains locked.</p>"
+                b"</main></body></html>"
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         nonce = secrets.token_urlsafe(18)
         page = PAGE.replace("<style>", f'<style nonce="{nonce}">').replace(
             "<script>", f'<script nonce="{nonce}">'
@@ -289,6 +321,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if not CONFIGURED and path != "/":
+            return self.send_json(503, {"error": "Secure workspace configuration is incomplete"})
         if path == "/":
             return self.send_page()
         if path == "/auth/status":
@@ -341,6 +375,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(404, {"error": "Not found"})
 
     def do_POST(self):
+        if not CONFIGURED:
+            return self.send_json(503, {"error": "Secure workspace configuration is incomplete"})
         path = urlparse(self.path).path
         if not self.origin_ok():
             return self.send_json(403, {"error": "Origin rejected"})
@@ -397,8 +433,7 @@ class Handler(BaseHTTPRequestHandler):
                 data.get("key"),
                 data.get("host"),
             )
-            if (
-                provider not in vault.CATALOG
+            if (                provider not in vault.CATALOG
                 or not isinstance(key, str)
                 or not key
                 or len(key) > 4096
@@ -597,8 +632,7 @@ class Handler(BaseHTTPRequestHandler):
                     {
                         "message": "Isolated test process started as nobody (PID "
                         + str(pid)
-                        + "). Secrets are not inherited."
-                    },
+                        + "). Secrets are not inherited."                    },
                 )
             if cmd == "build":
                 if preview_status(hid) == "running":
