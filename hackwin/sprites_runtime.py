@@ -397,7 +397,7 @@ def run_remote_qa(files, template, checkpoint_id, evidence_dir):
                     os.unlink(temporary_path)
             with zipfile.ZipFile(io.BytesIO(raw)) as evidence_zip:
                 names = set(evidence_zip.namelist())
-                if names != {"mobile.jpg", "tablet.jpg", "desktop.jpg"} or evidence_zip.testzip():
+                if names != {"mobile.jpg", "tablet.jpg", "desktop.jpg", "app.log"} or evidence_zip.testzip():
                     raise SpritesError("Tester screenshot archive failed integrity validation")
             report["evidence_sha256"] = hashlib.sha256(raw).hexdigest()
         return report
