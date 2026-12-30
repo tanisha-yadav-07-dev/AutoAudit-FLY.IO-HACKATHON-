@@ -106,6 +106,16 @@ class SpritesClient:
         result = self.request("GET", "/service-grants")
         return result.get("service_grants", result.get("grants", [])) if isinstance(result, dict) else []
 
+    def list_checkpoints(self, sprite):
+        self._name(sprite)
+        result = self.request("GET", "/sprites/%s/checkpoints" % sprite)
+        return result.get("checkpoints", []) if isinstance(result, dict) else []
+
+    def list_services(self, sprite):
+        self._name(sprite)
+        result = self.request("GET", "/sprites/%s/services" % sprite)
+        return result.get("services", {}) if isinstance(result, dict) else {}
+
     def list_sprites(self):
         result = self.request("GET", "/sprites")
         return result.get("sprites", []) if isinstance(result, dict) else []
