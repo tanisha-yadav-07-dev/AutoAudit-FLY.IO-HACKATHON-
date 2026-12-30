@@ -191,7 +191,7 @@ class SpritesClient:
             raise ValueError("Invalid service command")
         return self.request(
             "PUT",
-            "/sprites/%s/services/%s" % (sprite, service_name),
+            f"/sprites/{sprite}/services/{service_name}",
             {
                 "description": description[:500],
                 "endpoint": {"port": port},
@@ -209,7 +209,7 @@ class SpritesClient:
             if not isinstance(label, str) or not re.fullmatch(r"[a-z0-9-]{1,48}", label):
                 raise ValueError("Invalid Sprite label")
         return self.request(
-            "PUT", "/sprites/%s" % sprite,
+            "PUT", f"/sprites/{sprite}",
             {"add_labels": add_labels, "remove_labels": remove_labels},
         )
 
@@ -222,13 +222,13 @@ class SpritesClient:
         if not isinstance(rules, list) or not rules:
             raise ValueError("Network policy must contain at least one rule")
         return self.request(
-            "POST", "/sprites/%s/policy/network" % sprite, {"rules": rules}
+            "POST", f"/sprites/{sprite}/policy/network", {"rules": rules}
         )
 
     def checkpoint(self, sprite, comment):
         self._name(sprite)
         return self.request(
-            "POST", "/sprites/%s/checkpoints" % sprite, {"comment": comment[:200]}
+            "POST", f"/sprites/{sprite}/checkpoints", {"comment": comment[:200]}
         )
 
     def fork(self, source, checkpoint_id, name, ephemeral=True):
@@ -347,7 +347,7 @@ def run_remote_qa(files, template, checkpoint_id, evidence_dir):
             ["python3", "/opt/hackwin/sprite_builder_bridge.py"],
             {
                 "HW_TASK_B64": base64.b64encode(json.dumps(task, separators=(",", ":")).encode()).decode("ascii"),
-                "HW_TESTER_URL": "http://test-runner--%s.sprite.internal/run" % worker,
+                "HW_TESTER_URL": f"http://test-runner--{worker}.sprite.internal/run",
                 "HW_WORKER_TOKEN": shared_token,
             },
         )
