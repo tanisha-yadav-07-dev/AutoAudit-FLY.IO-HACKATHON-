@@ -11,6 +11,7 @@ import stat
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import urlparse
 
 import agents
@@ -409,6 +410,7 @@ class Handler(BaseHTTPRequestHandler):
             info = brain.get(hid, "info")
             if not info:
                 return self.send_json(404, {"error": "Project not found"})
+            qa_report = brain.get(hid, "qa")
             return self.send_json(
                 200,
                 {
