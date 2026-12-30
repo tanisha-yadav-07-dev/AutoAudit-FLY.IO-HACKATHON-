@@ -122,7 +122,7 @@ def run_project(archive_b64=None, expected=None):
             "PORT": "3000",
             "HW_BIND": "127.0.0.1",
         }
-        proc = subprocess.Popen(
+        proc = subprocess.Popen(  # nosec B603 - fixed argv, no shell, clean env, bounded child process
             [sys.executable, "app.py"],
             cwd=temp,
             env=env,
@@ -240,7 +240,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve():
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)  # nosec B104 - private Sprite service protected by service grant and HMAC
     server.daemon_threads = True
     server.run_lock = threading.Lock()
     server.serve_forever()
