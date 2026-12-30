@@ -288,6 +288,7 @@ def run_remote_qa(files, template, checkpoint_id, evidence_dir):
     digest = hashlib.sha256(json.dumps(files, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     worker = "hw-test-" + uuid.uuid4().hex[:12]
     created = False
+    report = None
     try:
         # The fork inherits the template's private test-runner service and hw-tester label.
         client.fork(template, checkpoint_id, worker, ephemeral=True)
@@ -314,9 +315,16 @@ def run_remote_qa(files, template, checkpoint_id, evidence_dir):
             report = json.loads(stdout.strip().splitlines()[-1])
         except json.JSONDecodeError:
             raise SpritesError("Builder bridge returned an invalid Tester report") from None
-        if bridge.get("exit_status", 0) != 0 or report.get("code_digest") != digest or not isinstance(report.get("fails"), list):
+        if (
+            bridge.get("exit_status", 0) != 0
+            or report.get("code_digest") != digest
+            or not isinstance(report.get("fails"), list)
+            or report.get("passed") is not (not report.get("fails"))
+        ):
             raise SpritesError("Tester evidence did not match the submitted code")
         evidence = report.pop("evidence_b64", "")
+        if not evidence:
+            raise SpritesError("Tester returned no screenshot evidence")
         if evidence:
             raw = base64.b64decode(evidence, validate=True)
             if len(raw) > 6 * 1024 * 1024:
@@ -328,6 +336,10 @@ def run_remote_qa(files, template, checkpoint_id, evidence_dir):
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(target + ".tmp", target)
+            with zipfile.ZipFile(io.BytesIO(raw)) as evidence_zip:
+                names = set(evidence_zip.namelist())
+                if names != {"mobile.jpg", "tablet.jpg", "desktop.jpg"} or evidence_zip.testzip():
+                    raise SpritesError("Tester screenshot archive failed integrity validation")
             report["evidence_sha256"] = hashlib.sha256(raw).hexdigest()
         return report
     finally:
@@ -335,5 +347,7 @@ def run_remote_qa(files, template, checkpoint_id, evidence_dir):
             try:
                 client.delete_sprite(worker)
             except SpritesError:
-                # Keep the test result; cleanup can be retried from Sprite inventory.
-                pass
+                if report is not None:
+                    report["cleanup_warning"] = "Ephemeral Tester cleanup failed; remove the hw-test Sprite before the next run."
+                elif __import__("sys").exc_info()[0] is None:
+                    raise SpritesError("Ephemeral Tester cleanup failed; inspect Sprites inventory.")
