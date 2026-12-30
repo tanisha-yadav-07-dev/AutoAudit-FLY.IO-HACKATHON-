@@ -328,7 +328,6 @@ def run_remote_qa(files, template, checkpoint_id, evidence_dir):
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(target + ".tmp", target)
-            report["evidence_file"] = target
             report["evidence_sha256"] = hashlib.sha256(raw).hexdigest()
         return report
     finally:
