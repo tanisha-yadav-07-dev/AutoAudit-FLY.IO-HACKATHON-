@@ -635,29 +635,56 @@ class Handler(BaseHTTPRequestHandler):
             if cmd == "sprite-status":
                 try:
                     client = sprites_runtime.SpritesClient()
-                    visible = client.list_sprites()
-                    names = sorted(
-                        item.get("name", "")
-                        for item in visible
-                        if isinstance(item, dict) and item.get("name")
-                    )
-                    required = (
-                        os.environ.get("SPRITES_BUILDER_SPRITE", ""),
-                        os.environ.get("SPRITES_TESTER_TEMPLATE", ""),
-                        os.environ.get("SPRITES_TESTER_CHECKPOINT", ""),
-                    )
-                    ready = all(required) and bool(os.environ.get("SPRITES_WORKER_SHARED_TOKEN"))
+                    template_name = os.environ.get("SPRITES_TESTER_TEMPLATE", "hw-playwright-template")
+                    builder_name = os.environ.get("SPRITES_BUILDER_SPRITE", "mcp-flyhack-docker-verify")
+                    checkpoint_id = os.environ.get("SPRITES_TESTER_CHECKPOINT", "")
+                    shared_token = os.environ.get("SPRITES_WORKER_SHARED_TOKEN", "")
+                    template = client.get_sprite(template_name)
+                    builder = client.get_sprite(builder_name)
+                    services = client.list_services(template_name)
+                    checkpoints = client.list_checkpoints(template_name)
+                    grants = client.list_service_grants()
+                    tester_policy = client.get_network_policy(template_name).get("rules", [])
+                    builder_policy = client.get_network_policy(builder_name).get("rules", [])
+                    grant = next((g for g in grants if g.get("id") == "hw-builder-to-tester"), None)
+                    service = services.get("test-runner", {}) if isinstance(services, dict) else {}
+                    service_endpoint = service.get("endpoint") or {}
+                    problems = []
+                    if (template.get("config") or {}).get("image_url") != sprites_runtime.PLAYWRIGHT_IMAGE:
+                        problems.append("Playwright image mismatch")
+                    if "hw-tester" not in (template.get("labels") or []):
+                        problems.append("Tester label missing")
+                    if (template.get("config") or {}).get("ephemeral_disk"):
+                        problems.append("Template must use durable storage before forking")
+                    if service_endpoint.get("port") != 8090:
+                        problems.append("Private test-runner service missing")
+                    if not checkpoint_id or not any(x.get("id") == checkpoint_id for x in checkpoints):
+                        problems.append("Checkpoint missing or stale")
+                    if "hw-builder" not in (builder.get("labels") or []):
+                        problems.append("Builder label missing")
+                    if not grant or (
+                        grant.get("service_name") != "test-runner"
+                        or grant.get("source") != {"labels_all": ["hw-builder"]}
+                        or grant.get("target") != {"labels_all": ["hw-tester"]}
+                    ):
+                        problems.append("Builder-to-Tester service grant missing or mis-scoped")
+                    if len(shared_token) < 32:
+                        problems.append("Worker authentication token missing")
+                    if not any(r.get("action") == "deny" and r.get("domain") == "*" for r in tester_policy):
+                        problems.append("Tester egress policy is not deny-all")
+                    if not any(
+                        r.get("action") == "allow"
+                        and r.get("domain") == "*.sprite.internal"
+                        and r.get("methods") == ["POST"]
+                        and r.get("paths") == ["/run"]
+                        for r in builder_policy
+                    ):
+                        problems.append("Builder egress policy is not restricted to private test POST")
                     return self.send_json(
-                        200,
-                        {
-                            "message": (
-                                "Sprites API reachable. Builder/template/checkpoint/worker token "
-                                + ("are configured." if ready else "still need configuration.")
-                                + " Visible Sprites: " + (", ".join(names) if names else "none")
-                            )
-                        },
+                        200 if not problems else 503,
+                        {"message": "Sprites 2 ready." if not problems else "Sprites 2 setup incomplete: " + "; ".join(problems)},
                     )
-                except sprites_runtime.SpritesError:
+                except (sprites_runtime.SpritesError, ValueError):
                     return self.send_json(
                         503,
                         {"error": "Sprites API is not configured or is unavailable. No local QA fallback was run."},
