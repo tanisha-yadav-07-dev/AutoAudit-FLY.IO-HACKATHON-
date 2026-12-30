@@ -83,7 +83,7 @@ class SpritesClient:
                     raise SpritesError("Sprites API response exceeded the size limit")
         except urllib.error.HTTPError as exc:
             # Do not include response bodies: they may contain provider details.
-            raise SpritesError("Sprites API rejected the operation (HTTP %d)" % exc.code) from None
+            raise SpritesError(f"Sprites API rejected the operation (HTTP {exc.code})") from None
         except (urllib.error.URLError, TimeoutError, OSError):
             raise SpritesError("Sprites API is temporarily unreachable") from None
         if not raw:
@@ -135,7 +135,7 @@ class SpritesClient:
 
     def get_sprite(self, sprite):
         self._name(sprite)
-        return self.request("GET", "/sprites/%s" % sprite)
+        return self.request("GET", f"/sprites/{sprite}")
 
     def list_service_grants(self):
         result = self.request("GET", "/service-grants")
@@ -143,12 +143,12 @@ class SpritesClient:
 
     def list_checkpoints(self, sprite):
         self._name(sprite)
-        result = self.request("GET", "/sprites/%s/checkpoints" % sprite)
+        result = self.request("GET", f"/sprites/{sprite}/checkpoints")
         return result.get("checkpoints", []) if isinstance(result, dict) else []
 
     def list_services(self, sprite):
         self._name(sprite)
-        result = self.request("GET", "/sprites/%s/services" % sprite)
+        result = self.request("GET", f"/sprites/{sprite}/services")
         return result.get("services", {}) if isinstance(result, dict) else {}
 
     def list_sprites(self):
@@ -215,7 +215,7 @@ class SpritesClient:
 
     def get_network_policy(self, sprite):
         self._name(sprite)
-        return self.request("GET", "/sprites/%s/policy/network" % sprite)
+        return self.request("GET", f"/sprites/{sprite}/policy/network")
 
     def set_network_policy(self, sprite, rules):
         self._name(sprite)
@@ -238,7 +238,7 @@ class SpritesClient:
             raise ValueError("Invalid checkpoint identifier")
         return self.request(
             "POST",
-            "/sprites/%s/fork" % source,
+            f"/sprites/{source}/fork",
             {
                 "id": checkpoint_id,
                 "new_sprite_name": name,
@@ -277,7 +277,7 @@ class SpritesClient:
             raise ValueError("Invalid Sprite environment")
         return self.request(
             "POST",
-            "/sprites/%s/exec" % sprite,
+            f"/sprites/{sprite}/exec",
             {
                 "argv": argv,
                 "env": env or {},
