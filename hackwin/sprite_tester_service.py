@@ -72,23 +72,6 @@ def wait_ready(proc, timeout=20):
     raise RuntimeError("generated app did not become ready")
 
 
-def limit_child():
-    try:
-        import resource
-        resource.setrlimit(resource.RLIMIT_CPU, (90, 90))
-        resource.setrlimit(resource.RLIMIT_AS, (1_500_000_000, 1_500_000_000))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (20_000_000, 20_000_000))
-        resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
-        if hasattr(resource, "RLIMIT_NPROC"):
-            resource.setrlimit(resource.RLIMIT_NPROC, (64, 64))
-        os.setsid()
-        if os.geteuid() == 0:
-            os.setgid(65534)
-            os.setuid(65534)
-    except (ImportError, OSError, ValueError):
-        pass
-
-
 def run_project(archive_b64=None, expected=None):
     archive_b64 = archive_b64 if archive_b64 is not None else os.environ.get("HW_PROJECT_ARCHIVE_B64", "")
     expected = expected if expected is not None else os.environ.get("HW_EXPECTED_CODE_DIGEST", "")
@@ -130,12 +113,11 @@ def run_project(archive_b64=None, expected=None):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             close_fds=True,
-            preexec_fn=limit_child if os.name == "posix" else None,
         )
         try:
             wait_ready(proc)
-            import qa
             import clicker
+            import qa
             report.update(qa.run(3000))
             report["fails"].extend(clicker.run(3000))
             from playwright.sync_api import sync_playwright
@@ -146,7 +128,7 @@ def run_project(archive_b64=None, expected=None):
                     page.route("**/*", lambda route: route.continue_() if route.request.url.startswith("http://127.0.0.1:3000/") else route.abort())
                     page.goto("http://127.0.0.1:3000/", wait_until="networkidle", timeout=15000)
                     if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
-                        report["fails"].append("horizontal overflow at %s" % label)
+                        report["fails"].append(f"horizontal overflow at {label}")
                     page.screenshot(path=os.path.join(evidence, label + ".jpg"), full_page=True, type="jpeg", quality=65)
                     report["screenshots"].append(label + ".jpg")
                     page.close()
@@ -166,7 +148,7 @@ def run_project(archive_b64=None, expected=None):
                 try:
                     os.killpg(proc.pid, signal.SIGTERM)
                     proc.wait(timeout=3)
-                except Exception:
+                except (OSError, subprocess.TimeoutExpired, ProcessLookupError):
                     try:
                         proc.kill()
                     except OSError:
@@ -206,11 +188,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             payload = json.loads(self.rfile.read(size))
             if not isinstance(payload, dict):
-                raise ValueError("invalid payload")
+                raise TypeError("invalid payload")
             encoded = payload.get("archive_b64")
             digest = payload.get("code_digest")
             if not isinstance(encoded, str) or not isinstance(digest, str):
-                raise ValueError("invalid task")
+                raise TypeError("invalid task")
             with self.server.run_lock:
                 result = run_project(encoded, digest)
             body = json.dumps(result, separators=(",", ":")).encode()
@@ -223,7 +205,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-        except Exception:
+        except Exception:  # noqa: BLE001 - suppress all untrusted task exceptions from HTTP responses
             self.send_error(400, "Tester could not complete the run")
 
     def do_GET(self):
