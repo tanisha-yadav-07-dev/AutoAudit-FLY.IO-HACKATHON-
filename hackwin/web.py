@@ -600,6 +600,7 @@ class Handler(BaseHTTPRequestHandler):
                 if (
                     not report
                     or report.get("fails")
+                    or report.get("cleanup_warning")
                     or report.get("code_digest") != agents.digest(agents.read_files(folder))
                     or not brain.get(hid, "package")
                     or brain.get(hid, "package").get("code_digest")
