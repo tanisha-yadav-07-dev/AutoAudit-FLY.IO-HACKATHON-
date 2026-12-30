@@ -147,8 +147,8 @@ def run_project(archive_b64=None, expected=None):
                     page.goto("http://127.0.0.1:3000/", wait_until="networkidle", timeout=15000)
                     if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
                         report["fails"].append("horizontal overflow at %s" % label)
-                    page.screenshot(path=os.path.join(evidence, label + ".png"), full_page=True)
-                    report["screenshots"].append(label + ".png")
+                    page.screenshot(path=os.path.join(evidence, label + ".jpg"), full_page=True, type="jpeg", quality=65)
+                    report["screenshots"].append(label + ".jpg")
                     page.close()
                 browser.close()
             report["passed"] = not report["fails"]
@@ -157,6 +157,8 @@ def run_project(archive_b64=None, expected=None):
             with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as bundle:
                 for name in report["screenshots"]:
                     bundle.write(os.path.join(evidence, name), name)
+            if len(output.getvalue()) > 6 * 1024 * 1024:
+                raise ValueError("evidence bundle exceeds limit")
             report["evidence_b64"] = base64.b64encode(output.getvalue()).decode("ascii")
             return report
         finally:
