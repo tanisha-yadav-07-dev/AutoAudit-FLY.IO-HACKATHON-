@@ -1,13 +1,9 @@
-app = "CHANGE-ME"
-primary_region = "bom"
+app = "hack-win"
+primary_region = "sin"
 
 [env]
   HW_BIND = "0.0.0.0"
   PORT = "8080"
-
-[mounts]
-  source = "hw_data"
-  destination = "/data"
 
 [http_service]
   internal_port = 8080
