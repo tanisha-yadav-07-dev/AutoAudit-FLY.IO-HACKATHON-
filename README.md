@@ -12,16 +12,22 @@ Implemented in the initial foundation:
 - FastAPI application and strict environment configuration.
 - URL preflight validation with scheme, credential, IP-range, DNS and hostname checks.
 - Structured API errors and health endpoints.
-- A safe target-validation endpoint.
-- Explicitly disabled audit execution until the isolated browser runner and its egress controls are implemented and tested.
+- A safe target-validation endpoint with public-IP and local-host preflight checks.
+- Desktop, tablet and mobile viewport profiles plus DOM evidence evaluation for overflow, unnamed controls, small touch targets and broken images.
+- Static repository configuration analysis that reports framework, database/auth libraries, environment-variable names and security configuration indicators without reading .env values.
+- Safe interaction planning that never clicks or submits consequential controls automatically.
+- Fly Sprites 2 GitHub connector discovery and repository metadata lookup without storing a GitHub token in the Sprite.
+- Explicitly disabled audit execution until the isolated browser runner, network egress policy, authentication and durable jobs are implemented and tested.
 
 Not yet implemented:
-- Browser crawling and desktop/tablet/mobile interaction tests.
-- Repository cloning and static analysis.
-- Backend/database configuration discovery.
+- Playwright navigation, page crawling, screenshots and actual browser interaction execution.
+- GitHub repository snapshot/clone into disposable audit workers.
+- Deeper source-to-runtime backend/database correlation.
 - Security scanners and authenticated test journeys.
 - Repair generation, approval workflow and GitHub pull requests.
 - Durable audit queue, worker isolation and audit UI.
+
+CI runs Ruff and pytest on pushes and pull requests. The initial implementation is developed on `feat/secure-audit-foundation`; merge only after required checks pass.
 
 ## Security model
 
