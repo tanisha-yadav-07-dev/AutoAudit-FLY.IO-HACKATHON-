@@ -1,5 +1,4 @@
 import io
-import json
 import unittest
 import zipfile
 from unittest.mock import patch
