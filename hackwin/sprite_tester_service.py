@@ -21,7 +21,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 
-MAX_BODY = 4 * 1024 * 1024
+MAX_BODY = 6 * 1024 * 1024
 MAX_FILES = 40
 MAX_UNPACKED = 2_000_000
 PORT = 8090
@@ -82,13 +82,16 @@ def limit_child():
         if hasattr(resource, "RLIMIT_NPROC"):
             resource.setrlimit(resource.RLIMIT_NPROC, (64, 64))
         os.setsid()
+        if os.geteuid() == 0:
+            os.setgid(65534)
+            os.setuid(65534)
     except (ImportError, OSError, ValueError):
         pass
 
 
-def run_project():
-    archive_b64 = os.environ.get("HW_PROJECT_ARCHIVE_B64", "")
-    expected = os.environ.get("HW_EXPECTED_CODE_DIGEST", "")
+def run_project(archive_b64=None, expected=None):
+    archive_b64 = archive_b64 if archive_b64 is not None else os.environ.get("HW_PROJECT_ARCHIVE_B64", "")
+    expected = expected if expected is not None else os.environ.get("HW_EXPECTED_CODE_DIGEST", "")
     if len(archive_b64) > 6_000_000 or not expected or len(expected) != 64:
         raise ValueError("missing or oversized task")
     raw = base64.b64decode(archive_b64, validate=True)
@@ -97,6 +100,21 @@ def run_project():
         evidence = os.path.join(temp, "evidence")
         os.mkdir(evidence, 0o700)
         safe_extract(raw, temp)
+        source_files = {}
+        for path in Path(temp).rglob("*"):
+            if path.is_file() and path.name != "evidence":
+                rel = path.relative_to(temp).as_posix()
+                if rel.endswith((".py", ".js", ".ts", ".tsx", ".jsx", ".html", ".css", ".sql", ".md")):
+                    source_files[rel] = path.read_text(errors="replace")
+        actual = hashlib.sha256(json.dumps(source_files, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        if not hmac.compare_digest(actual, expected):
+            raise ValueError("source digest mismatch")
+        if os.geteuid() == 0:
+            for path in sorted(Path(temp).rglob("*"), reverse=True):
+                os.chown(path, 65534, 65534)
+                os.chmod(path, 0o755 if path.is_dir() else 0o644)
+            os.chown(temp, 65534, 65534)
+            os.chmod(temp, 0o755)
         env = {
             "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
             "HOME": temp,
@@ -165,7 +183,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/run":
             self.send_error(404)
             return
-        expected = os.environ.get("HW_WORKER_TOKEN", "")
+        token_path = os.environ.get("HW_WORKER_TOKEN_FILE", "/opt/hackwin/private/worker.token")
+        try:
+            with open(token_path, "r", encoding="utf-8") as handle:
+                expected = handle.read().strip()
+        except OSError:
+            expected = ""
         supplied = self.headers.get("Authorization", "")
         if not expected or not hmac.compare_digest(supplied, "Bearer " + expected):
             self.send_error(401)
@@ -186,9 +209,7 @@ class Handler(BaseHTTPRequestHandler):
             digest = payload.get("code_digest")
             if not isinstance(encoded, str) or not isinstance(digest, str):
                 raise ValueError("invalid task")
-            os.environ["HW_PROJECT_ARCHIVE_B64"] = encoded
-            os.environ["HW_EXPECTED_CODE_DIGEST"] = digest
-            result = run_project()
+            result = run_project(encoded, digest)
             body = json.dumps(result, separators=(",", ":")).encode()
             if len(body) > 9 * 1024 * 1024:
                 raise ValueError("evidence too large")
