@@ -198,7 +198,7 @@ def write_files(folder, files):
                 handle.write(content)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.chmod(tmp_name, 0o600)
+            os.chmod(tmp_name, 0o644)
             os.replace(tmp_name, path)
         finally:
             try:
@@ -214,10 +214,10 @@ def build(brain, hid, folder):
         "apis": brain.get(hid, "needs"),
     }
     make = (
-        'Return {"files":[{"path":"...","content":"..."}]}. Small working MVP, security first: server-side validation, '
+        'Return {"files":[{"path":"...","content":"..."}]}. You MUST include app.py using only Python standard-library http.server and bind it to 127.0.0.1:3000. Include responsive HTML/CSS/JS files. Small working MVP, security first: server-side validation, '
         "parameterised SQL, output escaping, CSP and security headers, HttpOnly Secure SameSite cookies, "
         "rate limits, idempotent POSTs, safe errors, DB transaction rollback, no secrets in code. "
-        "Responsive accessible UI; buttons disable while processing. Include tests and README. Max 12 files. "
+        "Responsive accessible UI; buttons disable while processing. Include tests and README. Max 12 files. "
         "Call APIs only server-side via GATEWAY_URL and x-grant from GATEWAY_TOKEN; never expose that token to browser. "
         "Mock APIs in tests. Listen on 127.0.0.1; write data only under /tmp."
     )
@@ -271,4 +271,3 @@ def submit_artifact(brain, hid, folder):
         "qa": brain.get(hid, "qa"),
         "code": digest(read_files(folder)),
     }
- 
