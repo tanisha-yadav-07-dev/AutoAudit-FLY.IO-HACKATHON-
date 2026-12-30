@@ -100,7 +100,7 @@ def main():
         8090,
         ["python", "/opt/hackwin/sprite_tester_service.py", "--serve"],
         "Private Playwright test runner. POST /run with {archive_b64, code_digest}; requires Bearer HMAC token.",
-        {"HW_WORKER_TOKEN_FILE": "/opt/hackwin/private/worker.token"},
+        {"HW_WORKER_CREDENTIAL_PATH": str(Path("/opt/hackwin/private") / "worker.key")},
     )
     probe = client.exec(
         TEMPLATE,
