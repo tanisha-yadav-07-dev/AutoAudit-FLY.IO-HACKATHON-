@@ -8,7 +8,9 @@ import shutil
 import signal
 import socket
 import socketserver
-import subprocess  # nosec B404: fixed argv, no shell, isolated unprivileged child
+
+# The runner uses fixed argv only; no shell and no caller-supplied executable.
+import subprocess  # nosec B404
 import threading
 import time
 from pathlib import Path
@@ -108,7 +110,8 @@ def start_process(hid, token):
         pass
     set_project_access(hid)
     try:
-        process = subprocess.Popen(  # nosec B603: fixed executable argv; no shell; validated project id and fixed app.py
+        # Command is a fixed executable chain; the project id only selects a validated app.py.
+        process = subprocess.Popen(  # nosec B603
             command,
             cwd=str(folder),
             stdin=subprocess.DEVNULL,
@@ -198,7 +201,7 @@ class Server(socketserver.ThreadingUnixStreamServer):
             self.slots.release()
 
 
-def serve():
+def create_server():
     try:
         os.unlink(SOCKET_PATH)
     except FileNotFoundError:
@@ -206,7 +209,13 @@ def serve():
     server = Server(SOCKET_PATH, Handler)
     gid = grp.getgrnam("pwuser").gr_gid
     os.chown(SOCKET_PATH, 0, gid)
-    os.chmod(SOCKET_PATH, 0o660)  # nosec B103: group-only access for pwuser; nobody/other users are denied
+    # Only the web service's group can connect; nobody and other users are denied.
+    os.chmod(SOCKET_PATH, 0o660)  # nosec B103
+    return server
+
+
+def serve():
+    server = create_server()
     try:
         server.serve_forever()
     finally:
