@@ -39,7 +39,7 @@ jobs:
 
       - name: Install pinned flyctl
         if: steps.credential.outputs.available == 'true'
-        uses: superfly/flyctl-actions/setup-flyctl@fc53c09
+        uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be
         with:
           version: 0.5.5
 
