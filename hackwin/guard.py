@@ -1,0 +1,63 @@
+"""Code-enforced limits. These hold even if a model is fully prompt-injected."""
+
+import re
+import unicodedata
+from pathlib import Path
+from urllib.parse import urlsplit
+
+SECRET = re.compile(
+    r"(sk-ant-[\w-]{10,}|sk-[A-Za-z0-9]{20,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]+|://[^/\s:]+:[^/\s@]+@)"
+)
+EXT = {
+    ".py",
+    ".js",
+    ".ts",
+    ".tsx",
+    ".jsx",
+    ".html",
+    ".css",
+    ".json",
+    ".md",
+    ".sql",
+    ".txt",
+}
+
+
+def assert_no_secrets(text):
+    if SECRET.search(text):
+        raise ValueError("Blocked: text looks like it contains a secret")
+
+
+def clean(v, limit=600):
+    """Strip control/invisible chars (terminal escapes, hidden instructions) and cap size."""
+    if isinstance(v, str):
+        return "".join(c for c in v if c == "\n" or unicodedata.category(c)[0] != "C")[
+            :limit
+        ]
+    if isinstance(v, list):
+        return [clean(x, limit) for x in v[:20]]
+    if isinstance(v, dict):
+        return {clean(k, 60): clean(x, limit) for k, x in list(v.items())[:20]}
+    return v if isinstance(v, (bool, int, float)) or v is None else ""
+
+
+def safe_url(u):
+    p = urlsplit(u if isinstance(u, str) else "")
+    ok = p.scheme == "https" and p.hostname and "." in p.hostname and not p.username
+    return u[:300] if ok and not re.search(r"\s", u) else ""
+
+
+def safe_path(root, rel):
+    root = Path(root).resolve()
+    target = (root / rel).resolve()
+    parts = Path(rel).parts
+    if (
+        not parts
+        or Path(rel).is_absolute()
+        or any(x.startswith(".") for x in parts)
+        or root not in target.parents
+        or target.suffix not in EXT
+    ):
+        raise ValueError(f"Unsafe file path: {rel!r}")
+    return target

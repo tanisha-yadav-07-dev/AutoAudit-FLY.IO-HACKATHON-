@@ -1,0 +1,43 @@
+"""Real browser test of YOUR localhost app: double-clicks every button, checks 3 screen sizes."""
+
+from playwright.sync_api import Error, sync_playwright
+
+
+def run(port):
+    base, fails = f"http://127.0.0.1:{port}/", set()
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        for width in (375, 768, 1440):
+            page = browser.new_page(
+                viewport={"width": width, "height": 800}, service_workers="block"
+            )
+            posts = []
+            page.route(
+                "**/*",
+                lambda r: (
+                    r.continue_() if r.request.url.startswith(base) else r.abort()
+                ),
+            )
+            page.on("pageerror", lambda e: fails.add("JavaScript error on page"))
+            page.on(
+                "request",
+                lambda r, posts=posts: (
+                    posts.append(r.url) if r.method == "POST" else None
+                ),
+            )
+            page.goto(base)
+            if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
+                fails.add(f"sideways scroll at {width}px")
+            for i in range(min(page.locator("button").count(), 20)):
+                page.goto(base)
+                posts.clear()
+                try:
+                    page.locator("button").nth(i).dblclick(timeout=2000)
+                    page.wait_for_timeout(700)
+                except Error:
+                    fails.add(f"button {i} not clickable at {width}px")
+                if len(posts) != len(set(posts)):
+                    fails.add(f"button {i}: double click sends duplicate POST")
+            page.close()
+        browser.close()
+    return sorted(fails)

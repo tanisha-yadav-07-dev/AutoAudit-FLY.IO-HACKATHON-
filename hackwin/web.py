@@ -1,0 +1,747 @@
+"""Authenticated, human-gated web console. No API keys are ever returned to the browser."""
+
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import secrets
+import socket
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+
+import agents
+import broker
+import vault
+from brain import Brain
+
+HOST = os.environ.get("HW_BIND", "127.0.0.1")
+PORT = int(os.environ.get("PORT", "8080"))
+PASSWORD = os.environ.get("HW_ADMIN_PASSWORD", "")
+SESSION_KEY = os.environ.get("HW_SESSION_KEY", "")
+ALLOWED_HOSTS = {
+    x.strip().lower()
+    for x in os.environ.get("HW_ALLOWED_HOSTS", "").split(",")
+    if x.strip()
+}
+if len(PASSWORD) < 16 or len(SESSION_KEY) < 32 or not ALLOWED_HOSTS:
+    raise SystemExit(
+        "Set HW_ADMIN_PASSWORD (16+ chars), HW_SESSION_KEY (32+ chars), and HW_ALLOWED_HOSTS before starting the web console."
+    )
+
+brain = Brain(os.environ.get("BRAIN_PATH", "brain.db"))
+sessions, failures = {}, {}
+lock = threading.RLock()
+preview_lock = threading.RLock()
+gateway_servers = {}
+RUNNER_SOCKET = os.environ.get("RUNNER_SOCKET", "/run/hw-runner.sock")
+TTL = 1800
+MAX_BODY = 16_384
+AI_BUDGET_PER_HOUR = 24
+
+
+def consume_ai_budget(session, units):
+    now = time.time()
+    if now - session.get("ai_window", 0) >= 3600:
+        session["ai_window"] = now
+        session["ai_used"] = 0
+    if session.get("ai_used", 0) + units > AI_BUDGET_PER_HOUR:
+        return False
+    session["ai_used"] = session.get("ai_used", 0) + units
+    return True
+
+
+PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Hackathon Win · Control room</title><style>
+:root{font-family:Inter,ui-sans-serif,system-ui;color:#edf2f8;background:#090d14;font-synthesis:none}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% 0,#17243a 0,transparent 42%),#090d14;min-height:100vh}.wrap{max-width:1100px;margin:auto;padding:42px 22px}.top{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:38px}.brand{font-size:13px;letter-spacing:.22em;color:#aabbd0}.brand b{color:#fff}.muted{color:#8fa0b5}.project-button{display:block;width:100%;text-align:left;margin:7px 0}.login-panel{max-width:460px;margin:10vh auto}.separator{border:0;border-top:1px solid #273548;margin:22px 0}.gate-gap{margin-top:22px}.gate-small{margin-top:18px}.panel{background:#111925;border:1px solid #273548;border-radius:18px;padding:22px;margin:16px 0;box-shadow:0 18px 50px #0003}.hero{padding:30px}.eyebrow{color:#7dd3fc;font-size:11px;letter-spacing:.2em;text-transform:uppercase}h1{font-size:clamp(32px,5vw,52px);letter-spacing:-.04em;margin:12px 0}h2{font-size:18px;margin:0 0 12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{border:1px solid #4b789b;background:#17334a;color:#f3f8fc;padding:11px 15px;border-radius:10px;font-weight:650;cursor:pointer}.btn.secondary{background:#17212d;border-color:#344458}.btn.danger{background:#3a2028;border-color:#75404b}.btn:disabled{opacity:.5;cursor:wait}input,textarea,select{width:100%;background:#0b121c;border:1px solid #344458;border-radius:9px;padding:12px;color:#fff;margin:8px 0 14px}textarea{min-height:95px;resize:vertical}.actions{display:flex;gap:9px;flex-wrap:wrap}.item{border-top:1px solid #273548;padding:16px 0}.item:first-child{border:0}.status{font-size:12px;color:#9cc9df}.hidden{display:none}.notice{padding:12px;border-radius:10px;background:#18283a;color:#c4d7e8;margin:12px 0;white-space:pre-wrap}.pill{display:inline-block;border:1px solid #36546b;border-radius:20px;padding:3px 9px;font-size:11px;margin-right:6px}.gate{border-left:3px solid #e2b76c;padding-left:12px}.small{font-size:12px}.right{display:flex;gap:8px;align-items:center}@media(max-width:600px){.wrap{padding:22px 14px}.top{align-items:flex-start}.hero{padding:22px}}
+</style></head><body><main class="wrap"><header class="top"><div class="brand"><b>HACKATHON</b> / WIN CONTROL ROOM</div><div class="right"><span class="muted small">PRIVATE WORKSPACE</span><button class="btn secondary" id="logout" data-action="logout" hidden>Sign out</button></div></header><section id="login" class="panel login-panel"><div class="eyebrow">Restricted access</div><h2>Sign in to your workspace</h2><form id="loginForm"><label class="small muted" for="password">Admin password</label><input id="password" type="password" autocomplete="current-password" minlength="16" required><button class="btn" type="submit">Unlock workspace</button></form><div id="loginError" class="notice hidden"></div><p class="muted small">Access is limited to the configured project owner.</p></section><section id="app" class="hidden"><div class="panel hero"><div class="eyebrow">Agentic hackathon workflow</div><h1>Build with evidence.<br>Submit with control.</h1><p class="muted">Three explicit human approval gates. Agents can research and prepare; they cannot register, publish, or submit on your behalf.</p><div class="actions"><button class="btn" data-action="discover">Discover hackathons</button><button class="btn secondary" data-action="refresh">Refresh projects</button></div><div id="notice" class="notice hidden"></div></div><div class="grid"><section class="panel"><h2>Shared project state</h2><p class="muted small">Persisted hackathons, approvals and agent outputs.</p><div id="projects"></div></section><section class="panel"><h2>Connected providers</h2><p class="muted small">Only connection status is shown. Secret values remain server-side.</p><div id="providers"></div><div class="item"><label for="provider">Connect provider</label><select id="provider"><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option><option value="resend">Resend</option><option value="stripe">Stripe test mode</option><option value="supabase">Supabase</option></select><input id="supabaseUrl" type="url" placeholder="https://PROJECTREF.supabase.co" autocomplete="off" class="hidden"><input id="providerKey" type="password" placeholder="Paste provider key" autocomplete="off" spellcheck="false"><button class="btn secondary" data-action="connect">Encrypt and save key</button><p class="muted small">Key is sent over HTTPS, encrypted server-side, never returned to this page, and cleared from the input after the request.</p></div></section></div><section class="panel"><h2>Selected hackathon</h2><p id="selectedHint" class="muted">Choose a project from the left.</p><div id="detail" class="hidden"><div id="projectMeta"></div><div class="gate"><b>Gate 1 · Registration</b><p class="muted small">Review official rules and register on the host website yourself. Approval records your decision; it does not submit a registration.</p><button class="btn secondary" data-approve="register">Approve registration review</button></div><hr class="separator"><b>Idea coach</b><div id="chatlog" class="muted small"></div><textarea id="message" placeholder="Describe or refine your idea."></textarea><button class="btn" data-action="chat">Send to idea coach</button><div class="gate gate-gap"><b>Gate 2 · Idea</b><p class="muted small">Approve the current idea after reviewing the coach's critique.</p><button class="btn secondary" data-approve="idea">Approve idea</button></div><hr class="separator"><b>API requirement review</b><p class="muted small">The agent proposes minimal provider access. You must inspect each method and path.</p><button class="btn secondary" data-action="needs">Analyse API needs</button><div id="needs"></div><button class="btn secondary" data-approve="access">Approve proposed API access</button><div class="gate gate-small"><b>Build and quality checks</b><p class="muted small">Code generation is not execution approval. Review generated files before running any build.</p><div class="actions"><button class="btn secondary" data-action="build">Build project</button><button class="btn secondary" data-action="run">Start isolated test run</button><button class="btn secondary" data-action="stop">Stop test run</button><button class="btn secondary" data-action="qa">Run QA</button><button class="btn secondary" data-action="package">Prepare submission pack</button><p id="previewStatus" class="muted small">Test run stopped.</p></div></div><div class="gate gate-small"><b>Gate 3 · Submission</b><p class="muted small">Final package approval only. You submit manually on the hackathon site.</p><button class="btn danger" data-approve="submit">Approve submission package</button></div></div></section></section></main><script>
+let csrf='',active='';
+const $=id=>document.getElementById(id);
+async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:body?JSON.stringify(body):undefined,credentials:'same-origin'});let j={};try{j=await r.json()}catch{}if(r.status===401&&path!=='/auth/login'){showLogin();throw Error('Session expired')}if(!r.ok)throw Error(j.error||'Request failed');return j}
+function note(s){$('notice').textContent=s;$('notice').classList.remove('hidden')}
+function showLogin(){$('login').classList.remove('hidden');$('app').classList.add('hidden');$('logout').hidden=true}
+function showApp(c){csrf=c;$('login').classList.add('hidden');$('app').classList.remove('hidden');$('logout').hidden=false;refresh()}
+$('loginForm').onsubmit=async e=>{e.preventDefault();try{const j=await api('/auth/login',{password:$('password').value});$('password').value='';$('loginError').classList.add('hidden');showApp(j.csrf)}catch(x){$('loginError').textContent=x.message;$('loginError').classList.remove('hidden')}};
+async function logout(){try{await api('/auth/logout',{})}finally{csrf='';showLogin()}}
+async function refresh(){try{const j=await api('/api/state');$('projects').innerHTML='';j.projects.forEach(p=>{const b=document.createElement('button');b.className='btn secondary project-button';b.textContent=p.name+' · '+p.id;b.onclick=()=>select(p.id);$('projects').append(b)});$('providers').innerHTML=j.providers.map(p=>'<div class="item">'+p.name+' <span class="pill">'+(p.connected?'CONNECTED':'NOT CONNECTED')+'</span></div>').join('');if(active)await select(active)}catch(e){note(e.message)}}
+async function select(id){active=id;const j=await api('/api/project/'+id);$('detail').classList.remove('hidden');$('selectedHint').textContent='';$('projectMeta').innerHTML='<h2>'+esc(j.info.name)+'</h2><p class="muted small">'+esc(j.info.deadline||'Deadline unverified')+' · '+esc(j.info.eligible||'unverified')+'</p><p><a target="_blank" rel="noopener noreferrer" href="'+esc(j.info.url)+'">Open official hackathon page</a></p><p class="muted small">Idea: '+esc(j.idea||'Not recorded yet')+'</p>';const c=j.chat||[];$('chatlog').textContent=c.map(x=>(x.student?'You: '+x.student:'Coach: '+x.coach)).join('\n');$('previewStatus').textContent='Test run: '+(j.preview||'stopped');$('needs').textContent=(j.brief?'Host research: '+JSON.stringify(j.brief,null,2)+'\n\n':'')+(j.needs?'Proposed API access: '+JSON.stringify(j.needs,null,2):'No API access plan proposed.')}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+async function act(cmd){if(!active&&cmd!=='discover')return note('Select a hackathon first.');try{note('Working…');const j=await api('/api/action',{cmd,hid:active});note(j.message||'Completed.');await refresh()}catch(e){note(e.message)}}
+async function chat(){if(!active)return;try{const j=await api('/api/chat',{hid:active,message:$('message').value});$('message').value='';note(j.reply);await select(active)}catch(e){note(e.message)}}
+$('provider').addEventListener('change',()=>{$('supabaseUrl').classList.toggle('hidden',$('provider').value!=='supabase')});
+async function connectProvider(){const provider=$('provider').value;const key=$('providerKey').value;const host=provider==='supabase'?$('supabaseUrl').value:'';if(!key)return note('Enter the provider key first.');try{const j=await api('/api/provider/connect',{provider,key,host});note(j.message);await refresh()}catch(e){note(e.message)}finally{$('providerKey').value=''}}
+document.addEventListener('click',e=>{const a=e.target.closest('[data-action]');if(a){const k=a.dataset.action;if(k==='logout')logout();else if(k==='refresh')refresh();else if(k==='chat')chat();else if(k==='connect')connectProvider();else act(k);return}const g=e.target.closest('[data-approve]');if(g)approve(g.dataset.approve)});
+async function approve(gate){if(!active)return;const phrase=prompt('This records a human approval. Type APPROVE '+gate.toUpperCase()+' '+active+' to confirm.');if(phrase!=='APPROVE '+gate.toUpperCase()+' '+active)return note('Approval cancelled.');try{const j=await api('/api/approve',{hid:active,gate,phrase});note(j.message);await select(active)}catch(e){note(e.message)}}
+(async()=>{try{const j=await api('/auth/status');if(j.authenticated)showApp(j.csrf);else showLogin()}catch{showLogin()}})();
+</script></body></html>"""
+
+
+def safe_hid(hid):
+    return (
+        isinstance(hid, str)
+        and len(hid) == 8
+        and all(c in "0123456789abcdef" for c in hid)
+    )
+
+
+def session_cookie(token):
+    sig = hmac.new(SESSION_KEY.encode(), token.encode(), hashlib.sha256).hexdigest()
+    return token + "." + sig
+
+
+def valid_session(handler):
+    raw = handler.headers.get("Cookie", "")
+    cookie_value = ""
+    for part in raw.split(";"):
+        if part.strip().startswith("__Host-hw_session="):
+            cookie_value = part.strip()[18:]
+    try:
+        value, sig = cookie_value.split(".", 1)
+        expected = hmac.new(
+            SESSION_KEY.encode(), value.encode(), hashlib.sha256
+        ).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        with lock:
+            item = sessions.get(value)
+            if not item or item["expires"] < time.time():
+                sessions.pop(value, None)
+                return None
+            item["expires"] = time.time() + TTL
+            return item
+    except (ValueError, AttributeError):
+        return None
+
+
+def runner_call(action, hid, token=None):
+    request = {"action": action, "hid": hid}
+    if token is not None:
+        request["token"] = token
+    payload = json.dumps(request).encode() + b"\n"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(15)
+        client.connect(RUNNER_SOCKET)
+        client.sendall(payload)
+        response = b""
+        while not response.endswith(b"\n") and len(response) <= 4096:
+            chunk = client.recv(4096)
+            if not chunk:
+                break
+            response += chunk
+    if len(response) > 4096 or not response:
+        raise RuntimeError("Isolated runner returned an invalid response")
+    result = json.loads(response)
+    if not result.get("ok"):
+        raise RuntimeError(result.get("error", "Isolated runner rejected the request"))
+    return result
+
+
+def preview_status(hid):
+    try:
+        status = runner_call("status", hid)["status"]
+    except (OSError, RuntimeError, ValueError, json.JSONDecodeError):
+        status = "unknown"
+    if status != "running":
+        with preview_lock:
+            server = gateway_servers.pop(hid, None)
+        if server:
+            server.shutdown()
+            server.server_close()
+    return status
+
+
+def stop_preview(hid):
+    try:
+        runner_call("stop", hid)
+    except (OSError, RuntimeError, ValueError, json.JSONDecodeError):
+        pass
+    with preview_lock:
+        server = gateway_servers.pop(hid, None)
+    if server:
+        server.shutdown()
+        server.server_close()
+    return True
+
+
+def stop_all_previews():
+    with preview_lock:
+        active = list(gateway_servers)
+    for hid in active:
+        stop_preview(hid)
+
+
+def start_preview(hid, needs):
+    folder = os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
+    app_file = os.path.join(folder, "app.py")
+    if os.path.islink(app_file) or not os.path.isfile(app_file):
+        raise ValueError("Generated project must contain a regular app.py entry point")
+    if preview_status(hid) == "running":
+        raise ValueError("Test run is already running")
+    token, server = broker.start(needs)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        result = runner_call("start", hid, token)
+    except (OSError, RuntimeError, ValueError, json.JSONDecodeError):
+        server.shutdown()
+        server.server_close()
+        raise RuntimeError(
+            "Isolated runner could not start the generated app"
+        ) from None
+    with preview_lock:
+        gateway_servers[hid] = server
+    return result["pid"]
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 15
+    server_version = "HackathonWin"
+    sys_version = ""
+
+    def log_message(self, fmt, *args):
+        # Never log request bodies, cookies, credentials, or query values.
+        print(
+            "web",
+            self.address_string(),
+            self.command,
+            urlparse(self.path).path,
+            self.log_date_time_string(),
+        )
+
+    def send_json(self, code, obj, cookie=None, clear=False):
+        body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Strict-Transport-Security", "max-age=31536000")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        )
+        if cookie:
+            self.send_header(
+                "Set-Cookie",
+                f"__Host-hw_session={cookie}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={TTL}",
+            )
+        if clear:
+            self.send_header(
+                "Set-Cookie",
+                "__Host-hw_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0",
+            )
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_page(self):
+        nonce = secrets.token_urlsafe(18)
+        page = PAGE.replace("<style>", f'<style nonce="{nonce}">').replace(
+            "<script>", f'<script nonce="{nonce}">'
+        )
+        body = page.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Strict-Transport-Security", "max-age=31536000")
+        self.send_header(
+            "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+        )
+        self.send_header(
+            "Content-Security-Policy",
+            f"default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'nonce-{nonce}'; img-src 'self'; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests",
+        )
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def origin_ok(self):
+        raw_host = self.headers.get("Host", "").lower()
+        host = raw_host.split(":", 1)[0]
+        origin = self.headers.get("Origin", "")
+        allowed_origins = {"https://" + raw_host}
+        if host in ("localhost", "127.0.0.1"):
+            allowed_origins.add("http://" + raw_host)
+        return host in ALLOWED_HOSTS and origin in allowed_origins
+
+    def read_json(self):
+        n = int(self.headers.get("Content-Length", "0"))
+        if n < 0 or n > MAX_BODY:
+            raise ValueError("Request too large")
+        raw = self.rfile.read(n)
+        value = json.loads(raw or b"{}")
+        if not isinstance(value, dict):
+            raise TypeError("Invalid request")
+        return value
+
+    def handle_error(self, request, client_address):
+        # Suppress default tracebacks; request failures must not disclose internals.
+        print("web request failed")
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/":
+            return self.send_page()
+        if path == "/auth/status":
+            s = valid_session(self)
+            return self.send_json(
+                200,
+                {"authenticated": True, "csrf": s["csrf"]}
+                if s
+                else {"authenticated": False},
+                clear=not bool(s),
+            )
+        s = valid_session(self)
+        if not s:
+            return self.send_json(401, {"error": "Sign in required"})
+        if path == "/api/state":
+            projects = []
+            for hid in brain.ids():
+                info = brain.get(hid, "info") or {}
+                projects.append(
+                    {"id": hid, "name": str(info.get("name", "Untitled"))[:120]}
+                )
+            connected = vault.load()
+            return self.send_json(
+                200,
+                {
+                    "projects": projects,
+                    "providers": [
+                        {"name": n, "connected": n in connected} for n in vault.CATALOG
+                    ],
+                },
+            )
+        if path.startswith("/api/project/"):
+            hid = path.rsplit("/", 1)[-1]
+            if not safe_hid(hid):
+                return self.send_json(400, {"error": "Invalid project id"})
+            info = brain.get(hid, "info")
+            if not info:
+                return self.send_json(404, {"error": "Project not found"})
+            return self.send_json(
+                200,
+                {
+                    "info": info,
+                    "idea": brain.get(hid, "idea"),
+                    "chat": brain.get(hid, "chat", []),
+                    "needs": brain.get(hid, "needs"),
+                    "brief": brain.get(hid, "brief"),
+                    "preview": preview_status(hid),
+                },
+            )
+        return self.send_json(404, {"error": "Not found"})
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        if not self.origin_ok():
+            return self.send_json(403, {"error": "Origin rejected"})
+        try:
+            data = self.read_json()
+        except (ValueError, json.JSONDecodeError):
+            return self.send_json(400, {"error": "Invalid request"})
+        if path == "/auth/login":
+            forwarded_ip = self.headers.get("Fly-Client-IP", "").strip()
+            try:
+                ip = str(ipaddress.ip_address(forwarded_ip))
+            except ValueError:
+                ip = self.client_address[0]
+            now = time.time()
+            with lock:
+                if len(failures) > 2048:
+                    for old_ip in list(failures)[:512]:
+                        failures.pop(old_ip, None)
+                recent = [t for t in failures.get(ip, []) if now - t < 900]
+                if len(recent) >= 5:
+                    return self.send_json(
+                        429, {"error": "Too many attempts. Try again later."}
+                    )
+                if not hmac.compare_digest(
+                    str(data.get("password", "")).encode(), PASSWORD.encode()
+                ):
+                    recent.append(now)
+                    failures[ip] = recent
+                    return self.send_json(401, {"error": "Invalid credentials"})
+                failures.pop(ip, None)
+                token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+                sessions[token] = {"csrf": csrf, "expires": now + TTL}
+            return self.send_json(200, {"csrf": csrf}, cookie=session_cookie(token))
+        s = valid_session(self)
+        if not s:
+            return self.send_json(401, {"error": "Sign in required"})
+        if not hmac.compare_digest(self.headers.get("X-CSRF-Token", ""), s["csrf"]):
+            return self.send_json(403, {"error": "CSRF check failed"})
+        if path != "/auth/logout" and time.time() - s.get("last_action", 0) < 1.0:
+            return self.send_json(
+                429, {"error": "Please wait before sending another action"}
+            )
+        s["last_action"] = time.time()
+        if path == "/api/provider/connect":
+            now = time.time()
+            if now - s.get("provider_window", 0) >= 3600:
+                s["provider_window"], s["provider_count"] = now, 0
+            if s.get("provider_count", 0) >= 5:
+                return self.send_json(
+                    429, {"error": "Provider connection limit reached for this hour"}
+                )
+            provider, key, host = (
+                data.get("provider"),
+                data.get("key"),
+                data.get("host"),
+            )
+            if (
+                provider not in vault.CATALOG
+                or not isinstance(key, str)
+                or not key
+                or len(key) > 4096
+            ):
+                return self.send_json(400, {"error": "Invalid provider details"})
+            try:
+                vault.connect(provider, key, host)
+            except (ValueError, RuntimeError):
+                return self.send_json(
+                    400, {"error": "Provider key or project URL was rejected"}
+                )
+            s["provider_count"] = s.get("provider_count", 0) + 1
+            return self.send_json(
+                200,
+                {
+                    "message": provider
+                    + " key encrypted and stored. Secret value was not returned."
+                },
+            )
+        if path == "/auth/logout":
+            raw = self.headers.get("Cookie", "")
+            for part in raw.split(";"):
+                if part.strip().startswith("__Host-hw_session="):
+                    cookie_value = part.strip()[18:].split(".", 1)[0]
+                    with lock:
+                        sessions.pop(cookie_value, None)
+            stop_all_previews()
+            return self.send_json(200, {"ok": True}, clear=True)
+        hid = data.get("hid")
+        if path not in (
+            "/api/action",
+            "/api/provider/connect",
+            "/auth/logout",
+        ) and not safe_hid(hid):
+            return self.send_json(400, {"error": "Invalid project id"})
+        if path == "/api/chat":
+            msg = data.get("message")
+            if not isinstance(msg, str) or not msg.strip() or len(msg) > 3000:
+                return self.send_json(
+                    400, {"error": "Message must be 1–3000 characters"}
+                )
+            if not brain.approved(
+                hid, "register", brain.approval_artifact(hid, "register")
+            ):
+                return self.send_json(
+                    403, {"error": "Approve registration review first"}
+                )
+            units = 2 if not brain.get(hid, "brief") else 1
+            if not consume_ai_budget(s, units):
+                return self.send_json(
+                    429, {"error": "AI action budget reached for this hour"}
+                )
+            if not brain.get(hid, "brief"):
+                agents.research(brain, hid)
+            old_idea = brain.get(hid, "idea")
+            reply = agents.coach(brain, hid, msg.strip())
+            if brain.get(hid, "idea") != old_idea:
+                stop_preview(hid)
+            return self.send_json(200, {"reply": reply})
+        if path == "/api/approve":
+            gate = data.get("gate")
+            expected = f"APPROVE {str(gate).upper()} {hid}"
+            if gate not in (
+                "register",
+                "idea",
+                "access",
+                "submit",
+            ) or not hmac.compare_digest(str(data.get("phrase", "")), expected):
+                return self.send_json(
+                    400, {"error": "Approval confirmation did not match"}
+                )
+            if gate == "register":
+                artifact = brain.approval_artifact(hid, "register")
+                if not artifact:
+                    return self.send_json(404, {"error": "Project not found"})
+            elif gate == "idea":
+                artifact = brain.approval_artifact(hid, "idea")
+                if not brain.get(hid, "idea") or not brain.approved(
+                    hid, "register", brain.approval_artifact(hid, "register")
+                ):
+                    return self.send_json(
+                        403, {"error": "Registration review and an idea are required"}
+                    )
+            elif gate == "access":
+                artifact = brain.approval_artifact(hid, "access")
+                if brain.get(hid, "needs") is None or not brain.approved(
+                    hid, "idea", brain.approval_artifact(hid, "idea")
+                ):
+                    return self.send_json(
+                        403,
+                        {"error": "API requirements and an approved idea are required"},
+                    )
+            else:
+                needs = brain.get(hid, "needs")
+                folder = os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
+                report = brain.get(hid, "qa")
+                if (
+                    not brain.approved(
+                        hid, "register", brain.approval_artifact(hid, "register")
+                    )
+                    or not brain.approved(
+                        hid, "idea", brain.approval_artifact(hid, "idea")
+                    )
+                    or needs is None
+                    or not brain.approved(
+                        hid, "access", brain.approval_artifact(hid, "access")
+                    )
+                ):
+                    return self.send_json(
+                        403, {"error": "All earlier approval gates must be current"}
+                    )
+                if (
+                    not report
+                    or report.get("fails")
+                    or report.get("code") != agents.digest(agents.read_files(folder))
+                    or not brain.get(hid, "package")
+                    or brain.get(hid, "package").get("code_digest")
+                    != agents.digest(agents.read_files(folder))
+                ):
+                    return self.send_json(
+                        403,
+                        {
+                            "error": "Current code must pass QA and have a submission package"
+                        },
+                    )
+                artifact = agents.submit_artifact(brain, hid, folder)
+            brain.approve(hid, gate, artifact)
+            return self.send_json(
+                200,
+                {
+                    "message": "Approval recorded. External registration/submission remains manual."
+                },
+            )
+        if path == "/api/action":
+            cmd = data.get("cmd")
+            if cmd == "discover":
+                if not consume_ai_budget(s, 2):
+                    return self.send_json(
+                        429, {"error": "AI action budget reached for this hour"}
+                    )
+                new = agents.discover(brain)
+                return self.send_json(
+                    200,
+                    {"message": "Discovery complete. New records: " + ", ".join(new)},
+                )
+            info = brain.get(hid, "info")
+            if not info or not brain.approved(
+                hid, "register", brain.approval_artifact(hid, "register")
+            ):
+                return self.send_json(
+                    403, {"error": "Approve registration review first"}
+                )
+            if cmd == "needs":
+                if not brain.approved(
+                    hid, "idea", brain.approval_artifact(hid, "idea")
+                ):
+                    return self.send_json(403, {"error": "Approve the idea first"})
+                if not consume_ai_budget(s, 1):
+                    return self.send_json(
+                        429, {"error": "AI action budget reached for this hour"}
+                    )
+                needs = agents.requirements(brain, hid)
+                return self.send_json(200, {"message": json.dumps(needs, indent=2)})
+            if cmd == "stop":
+                stop_preview(hid)
+                return self.send_json(200, {"message": "Test run stopped."})
+            if cmd == "run":
+                needs = brain.get(hid, "needs")
+                if not brain.approved(
+                    hid, "idea", brain.approval_artifact(hid, "idea")
+                ):
+                    return self.send_json(403, {"error": "Approve the idea first"})
+                if needs is None or not brain.approved(
+                    hid, "access", brain.approval_artifact(hid, "access")
+                ):
+                    return self.send_json(
+                        403, {"error": "Approve the exact API requirements first"}
+                    )
+                missing = [
+                    n["provider"] for n in needs if n["provider"] not in vault.load()
+                ]
+                if missing:
+                    return self.send_json(
+                        403,
+                        {
+                            "error": "Connect required providers first: "
+                            + ", ".join(missing)
+                        },
+                    )
+                try:
+                    pid = start_preview(hid, needs)
+                except (ValueError, RuntimeError) as exc:
+                    return self.send_json(400, {"error": str(exc)})
+                return self.send_json(
+                    200,
+                    {
+                        "message": "Isolated test process started as nobody (PID "
+                        + str(pid)
+                        + "). Secrets are not inherited."
+                    },
+                )
+            if cmd == "build":
+                if preview_status(hid) == "running":
+                    return self.send_json(
+                        409,
+                        {
+                            "error": "Stop the current test run before changing project files"
+                        },
+                    )
+                if not brain.approved(
+                    hid, "idea", brain.approval_artifact(hid, "idea")
+                ):
+                    return self.send_json(403, {"error": "Approve the idea first"})
+                needs = brain.get(hid, "needs")
+                if needs is None or not brain.approved(
+                    hid, "access", brain.approval_artifact(hid, "access")
+                ):
+                    return self.send_json(
+                        403,
+                        {
+                            "error": "Review and approve API needs through the CLI before building"
+                        },
+                    )
+                missing = [
+                    n["provider"] for n in needs if n["provider"] not in vault.load()
+                ]
+                if missing:
+                    return self.send_json(
+                        403,
+                        {
+                            "error": "Connect required providers through CLI: "
+                            + ", ".join(missing)
+                        },
+                    )
+                if not consume_ai_budget(s, 6):
+                    return self.send_json(
+                        429, {"error": "AI action budget reached for this hour"}
+                    )
+                agents.build(
+                    brain,
+                    hid,
+                    os.path.join(os.environ.get("WORKSPACE", "workspace"), hid),
+                )
+                return self.send_json(
+                    200,
+                    {
+                        "message": "Code generated. It has NOT been executed; inspect it before running."
+                    },
+                )
+            if cmd == "qa":
+                if preview_status(hid) != "running":
+                    return self.send_json(
+                        409, {"error": "Start the isolated test run before QA"}
+                    )
+                import clicker
+                import qa
+
+                report = qa.run(3000)
+                report["fails"].extend(clicker.run(3000))
+                report["code"] = agents.digest(
+                    agents.read_files(
+                        os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
+                    )
+                )
+                brain.put(hid, "qa", report)
+                return self.send_json(
+                    200,
+                    {
+                        "message": "QA complete: "
+                        + str(len(report["fails"]))
+                        + " failures. "
+                        + json.dumps(report, indent=2)
+                    },
+                )
+            if cmd == "package":
+                report = brain.get(hid, "qa")
+                folder = os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
+                if (
+                    not report
+                    or report.get("fails")
+                    or report.get("code") != agents.digest(agents.read_files(folder))
+                ):
+                    return self.send_json(
+                        403,
+                        {
+                            "error": "Run passing QA against the current code before packaging"
+                        },
+                    )
+                if not brain.approved(
+                    hid, "idea", brain.approval_artifact(hid, "idea")
+                ):
+                    return self.send_json(403, {"error": "Approve the idea first"})
+                if not consume_ai_budget(s, 1):
+                    return self.send_json(
+                        429, {"error": "AI action budget reached for this hour"}
+                    )
+                agents.package(
+                    brain,
+                    hid,
+                    os.path.join(os.environ.get("WORKSPACE", "workspace"), hid),
+                )
+                return self.send_json(
+                    200, {"message": "Submission materials prepared for review."}
+                )
+            return self.send_json(400, {"error": "Unsupported action"})
+        return self.send_json(404, {"error": "Not found"})
+
+
+class LimitedWebServer(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64
+
+    def __init__(self, address, handler):
+        self.slots = threading.BoundedSemaphore(32)
+        super().__init__(address, handler)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            try:
+                request.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                )
+            finally:
+                request.close()
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
+def serve():
+    server = LimitedWebServer((HOST, PORT), Handler)
+    print(f"Hackathon Win console listening on port {PORT}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    serve()

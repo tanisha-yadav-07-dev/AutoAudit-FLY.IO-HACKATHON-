@@ -56,3 +56,8 @@ Fly.io deployment configuration will be added after the Sprite runtime and isola
 ## Responsible use
 
 Only audit applications and repositories you own or are explicitly authorized to test. Do not submit production credentials, customer data, or secrets.
+
+
+## Separate subproject: Hackathon Win
+
+The `hackwin/` directory contains a separate human-gated hackathon research and build control room, with its own security model, tests, Dockerfile and Fly configuration. It is not part of the AutoAudit application described above. See [`hackwin/README.md`](hackwin/README.md) for its deployment and security notes.
