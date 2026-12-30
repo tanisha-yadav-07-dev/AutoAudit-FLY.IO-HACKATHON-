@@ -58,6 +58,13 @@ class SpritesClient:
         if not re.fullmatch(r"/[A-Za-z0-9_./{}-]+", path):
             raise ValueError("Invalid Sprites API path")
         body = None if payload is None else json.dumps(payload, separators=(",", ":")).encode()
+        streaming = (
+            path.endswith("/exec")
+            or (method == "POST" and path.endswith("/checkpoints"))
+            or (method == "POST" and path.endswith("/fork"))
+            or (method == "PUT" and "/services/" in path)
+            or (method == "POST" and path == "/service-grants")
+        )
         request = urllib.request.Request(
             API_ROOT + path,
             data=body,
@@ -65,7 +72,7 @@ class SpritesClient:
             headers={
                 "Authorization": "Bearer " + self.token,
                 "Sprites-Api-Version": API_VERSION,
-                "Accept": "application/x-ndjson, application/json",
+                "Accept": "application/x-ndjson" if streaming else "application/json",
                 "Content-Type": "application/json",
             },
         )
