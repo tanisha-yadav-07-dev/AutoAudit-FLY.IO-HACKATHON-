@@ -16,7 +16,7 @@ import broker
 import vault
 from brain import Brain
 
-HOST = os.environ.get("HW_BIND", "0.0.0.0")  # nosec B104
+HOST = os.environ.get("HW_BIND", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8080"))
 PASSWORD = os.environ.get("HW_ADMIN_PASSWORD", "")
 SESSION_KEY = os.environ.get("HW_SESSION_KEY", "")
