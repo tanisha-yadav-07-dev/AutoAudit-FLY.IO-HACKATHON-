@@ -15,6 +15,14 @@ BUILDER = os.environ.get("SPRITES_BUILDER_SPRITE", "mcp-flyhack-docker-verify")
 IMAGE = sr.PLAYWRIGHT_IMAGE
 TOKEN = os.environ.get("SPRITES_WORKER_SHARED_TOKEN", "")
 
+def policy_matches(actual, expected):
+    if not isinstance(actual, list) or len(actual) != len(expected):
+        return False
+    return all(
+        all(rule.get(key) == value for key, value in wanted.items())
+        for rule, wanted in zip(actual, expected)
+    )
+
 def main():
     if len(TOKEN) < 32:
         raise SystemExit("SPRITES_WORKER_SHARED_TOKEN must be at least 32 characters")
@@ -34,7 +42,7 @@ def main():
     current_tester_policy = client.get_network_policy(TEMPLATE).get("rules", [])
     if not current_tester_policy:
         client.set_network_policy(TEMPLATE, tester_policy)
-    elif current_tester_policy != tester_policy:
+    elif not policy_matches(current_tester_policy, tester_policy):
         raise SystemExit("Tester template has a different network policy; refusing to replace it.")
 
     # The Builder bridge may only POST to a private Sprite service's /run endpoint.
@@ -47,7 +55,7 @@ def main():
     current_builder_policy = client.get_network_policy(BUILDER).get("rules", [])
     if not current_builder_policy:
         client.set_network_policy(BUILDER, builder_policy)
-    elif current_builder_policy != builder_policy:
+    elif not policy_matches(current_builder_policy, builder_policy):
         raise SystemExit("Builder Sprite has a different network policy; refusing to replace it.")
 
     source = pathlib.Path(__file__).resolve().parent
