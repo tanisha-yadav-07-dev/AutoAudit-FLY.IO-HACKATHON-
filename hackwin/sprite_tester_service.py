@@ -106,10 +106,25 @@ def run_project(archive_b64=None, expected=None):
             "PORT": "3000",
             "HW_BIND": "127.0.0.1",
         }
+        setpriv = shutil.which("setpriv")
+        prlimit = shutil.which("prlimit")
+        if not prlimit or (os.geteuid() == 0 and not setpriv):
+            raise RuntimeError("required process isolation utilities are unavailable")
+        command = []
+        if os.geteuid() == 0:
+            command.extend([
+                setpriv, "--reuid=65534", "--regid=65534",
+                "--clear-groups", "--no-new-privs",
+            ])
+        command.extend([
+            prlimit, "--cpu=90", "--as=1500000000",
+            "--fsize=20000000", "--nofile=64", "--nproc=64",
+            "--", sys.executable, "app.py",
+        ])
         log_path = os.path.join(evidence, "app.log")
-        log_handle = open(log_path, "wb")
-        proc = subprocess.Popen(  # nosec B603 - fixed argv, no shell, clean env, bounded child process
-            command,
+        with open(log_path, "wb") as log_handle:
+            proc = subprocess.Popen(  # nosec B603 - fixed argv, no shell, clean env, bounded child process
+                command,
             cwd=temp,
             env=env,
             stdin=subprocess.DEVNULL,
