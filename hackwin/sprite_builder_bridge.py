@@ -1,6 +1,7 @@
 """Private Builder-to-Tester bridge. Runs only inside a labeled Builder Sprite."""
 import base64
 import json
+import os
 import re
 import urllib.error
 import urllib.request
@@ -13,7 +14,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 OPENER = urllib.request.build_opener(NoRedirect)
 
 def main():
-    url = __import__("os").environ.get("HW_TESTER_URL", "")
+    url = os.environ.get("HW_TESTER_URL", "")
     token = __import__("os").environ.get("HW_WORKER_TOKEN", "")
     encoded = __import__("os").environ.get("HW_TASK_B64", "")
     if not re.fullmatch(r"http://test-runner--[a-z0-9-]{1,63}\.sprite\.internal/run", url):
