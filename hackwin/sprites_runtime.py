@@ -168,6 +168,18 @@ class SpritesClient:
             {"add_labels": add_labels, "remove_labels": remove_labels},
         )
 
+    def get_network_policy(self, sprite):
+        self._name(sprite)
+        return self.request("GET", "/sprites/%s/policy/network" % sprite)
+
+    def set_network_policy(self, sprite, rules):
+        self._name(sprite)
+        if not isinstance(rules, list) or not rules:
+            raise ValueError("Network policy must contain at least one rule")
+        return self.request(
+            "POST", "/sprites/%s/policy/network" % sprite, {"rules": rules}
+        )
+
     def checkpoint(self, sprite, comment):
         self._name(sprite)
         return self.request(
