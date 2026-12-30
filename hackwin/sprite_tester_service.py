@@ -200,7 +200,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self.send_error(400)
             return
-        if size <= 0 or size > MAX_BODY:
+        if size <= 0 or size > MAX_BODY or self.headers.get("Transfer-Encoding") or self.headers.get_content_type() != "application/json":
             self.send_error(413)
             return
         try:
@@ -211,7 +211,8 @@ class Handler(BaseHTTPRequestHandler):
             digest = payload.get("code_digest")
             if not isinstance(encoded, str) or not isinstance(digest, str):
                 raise ValueError("invalid task")
-            result = run_project(encoded, digest)
+            with self.server.run_lock:
+                result = run_project(encoded, digest)
             body = json.dumps(result, separators=(",", ":")).encode()
             if len(body) > 9 * 1024 * 1024:
                 raise ValueError("evidence too large")
@@ -241,6 +242,7 @@ class Handler(BaseHTTPRequestHandler):
 def serve():
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     server.daemon_threads = True
+    server.run_lock = threading.Lock()
     server.serve_forever()
 
 
