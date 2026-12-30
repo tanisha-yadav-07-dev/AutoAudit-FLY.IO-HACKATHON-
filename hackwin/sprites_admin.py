@@ -26,7 +26,10 @@ def policy_matches(actual, expected):
 def main():
     if len(TOKEN) < 32:
         raise SystemExit("SPRITES_WORKER_SHARED_TOKEN must be at least 32 characters")
-    client = sr.SpritesClient(timeout=600)
+    admin_token = os.environ.get("SPRITES_ADMIN_API_TOKEN", "")
+    if len(admin_token) < 20:
+        raise SystemExit("SPRITES_ADMIN_API_TOKEN is required for one-time bootstrap")
+    client = sr.SpritesClient(token=admin_token, timeout=600)
     names = {item.get("name") for item in client.list_sprites()}
     if TEMPLATE not in names:
         client.create_sprite(TEMPLATE, IMAGE, ["hw-tester"], ephemeral=False)
