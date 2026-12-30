@@ -55,19 +55,19 @@ Open http://127.0.0.1:8080. For local HTTP only, the cookie's Secure attribute m
 
 ## One-time Sprites 2 bootstrap
 
-The app does not receive Sprites credentials from the ChatGPT connector. Create a dedicated Sprites API token in Fly.io and keep it in a secure local secret store. Do not paste it into chat, commit it, or put it in a command-line argument. The token must be able to create/fork/delete the Tester Sprite, execute on the two selected Sprites, manage services/checkpoints/network policy, and create the narrowly scoped service grant. Prefer a dedicated token with the narrowest available label/operation scope.
+The app does not receive Sprites credentials from the ChatGPT connector. Create two dedicated Sprites API tokens in Fly.io. Use SPRITES_ADMIN_API_TOKEN only in your secure local shell for the one-time bootstrap; it needs permission to create/configure the template, service, checkpoint, network policies and grant. Use a separate, narrower SPRITES_API_TOKEN in the Fly app at runtime; it needs only read/list, fork, exec and delete permissions for the named Builder/Tester Sprites. Do not paste either token into chat, commit them, or put them in command-line arguments. Prefer label- and operation-scoped tokens where Fly supports them. Revoke the bootstrap token after setup if it is no longer needed.
 
 Generate a separate worker HMAC token locally and keep it in a password manager or secret store:
 
     export SPRITES_WORKER_SHARED_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
-    # Load SPRITES_API_TOKEN from your secure local secret store, then:
+    # Load SPRITES_ADMIN_API_TOKEN from your secure local secret store, then:
     python sprites_admin.py
 
 The bootstrap is intentionally conservative: it refuses to overwrite an existing template image or unexpected network policy. It creates hw-playwright-template from the Microsoft Playwright image, installs the worker, applies the Tester deny-all egress policy, applies the Builder's private-only POST policy, health-checks the service, checkpoints it, labels the existing Builder bridge Sprite, installs the bridge and creates hw-builder-to-tester. Adding the first network policy cold-restarts the affected Sprite; do this only when no job is running. The existing Builder Sprite was inspected and currently has Python 3 installed and no network policy.
 
 The bootstrap prints a checkpoint_id. Configure these server-side values on the Fly app (never in frontend variables):
 
-- SPRITES_API_TOKEN
+- SPRITES_API_TOKEN (runtime-scoped token; do not use the admin token here)
 - SPRITES_WORKER_SHARED_TOKEN
 - SPRITES_TESTER_TEMPLATE=hw-playwright-template
 - SPRITES_TESTER_CHECKPOINT=<checkpoint_id printed by bootstrap>
