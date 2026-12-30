@@ -30,9 +30,8 @@ class SpriteWorkerArchiveTests(unittest.TestCase):
             (zipfile.ZipInfo("app.py"), "print('safe')"),
             (zipfile.ZipInfo("../escape.py"), "print('escape')"),
         ])
-        with tempfile.TemporaryDirectory() as folder:
-            with self.assertRaises(ValueError):
-                safe_extract(raw, folder)
+        with tempfile.TemporaryDirectory() as folder, self.assertRaises(ValueError):
+            safe_extract(raw, folder)
             self.assertFalse((Path(folder).parent / "escape.py").exists())
 
     def test_symlink_entries_are_rejected(self):
