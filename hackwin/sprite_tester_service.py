@@ -13,7 +13,7 @@ import os
 import shutil
 import signal
 import socket
-import subprocess
+import subprocess  # nosec B404 - child argv is fixed, shell is never invoked, and the child is resource-limited
 import sys
 import tempfile
 import threading
@@ -98,7 +98,7 @@ def run_project(archive_b64=None, expected=None):
                 os.chown(path, 65534, 65534)
                 os.chmod(path, 0o755 if path.is_dir() else 0o644)
             os.chown(temp, 65534, 65534)
-            os.chmod(temp, 0o755)
+            os.chmod(temp, 0o700)
         env = {
             "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
             "HOME": temp,
@@ -241,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/run":
             self.send_error(404)
             return
-        token_path = os.environ.get("HW_WORKER_TOKEN_FILE", "/opt/hackwin/private/worker.token")
+        token_path = os.environ.get("HW_WORKER_CREDENTIAL_PATH", "/opt/hackwin/private/worker.key")
         try:
             with open(token_path, "r", encoding="utf-8") as handle:
                 expected = handle.read().strip()
