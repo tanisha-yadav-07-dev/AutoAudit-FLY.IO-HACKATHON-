@@ -141,17 +141,17 @@ class SpritesClient:
 
     def list_service_grants(self):
         result = self.request("GET", "/service-grants")
-        return result.get("service_grants", result.get("grants", [])) if isinstance(result, dict) else []
+        return result.get("data", []) if isinstance(result, dict) else []
 
     def list_checkpoints(self, sprite):
         self._name(sprite)
         result = self.request("GET", f"/sprites/{sprite}/checkpoints")
-        return result.get("checkpoints", []) if isinstance(result, dict) else []
+        return result if isinstance(result, list) else []
 
     def list_services(self, sprite):
         self._name(sprite)
         result = self.request("GET", f"/sprites/{sprite}/services")
-        return result.get("services", {}) if isinstance(result, dict) else {}
+        return result.get("data", {}) if isinstance(result, dict) else {}
 
     def list_sprites(self):
         result = self.request("GET", "/sprites")
