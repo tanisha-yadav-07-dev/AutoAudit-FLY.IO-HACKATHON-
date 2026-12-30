@@ -7,7 +7,6 @@ import base64
 import json
 import os
 import pathlib
-import sys
 
 import sprites_runtime as sr
 
@@ -15,10 +14,6 @@ TEMPLATE = os.environ.get("SPRITES_TESTER_TEMPLATE", "hw-playwright-template")
 BUILDER = os.environ.get("SPRITES_BUILDER_SPRITE", "mcp-flyhack-docker-verify")
 IMAGE = sr.PLAYWRIGHT_IMAGE
 TOKEN = os.environ.get("SPRITES_WORKER_SHARED_TOKEN", "")
-
-def stdout(result):
-    value = result.get("stdout", "") if isinstance(result, dict) else ""
-    return "".join(value) if isinstance(value, list) else str(value)
 
 def main():
     if len(TOKEN) < 32:
@@ -46,7 +41,7 @@ def main():
         "root=pathlib.Path('/opt/hackwin'); root.mkdir(parents=True,exist_ok=True); "
         "z=zipfile.ZipFile(io.BytesIO(base64.b64decode(os.environ['HW_TEMPLATE_BUNDLE']))); "
         "[(root / n).write_bytes(z.read(n)) for n in z.namelist()]; "
-        "p=root/'private'; p.mkdir(mode=0o700,exist_ok=True); "
+        "p=root/'private'; p.mkdir(mode=0o700,exist_ok=True); os.chmod(p,0o700); "
         "(p/'worker.token').write_text(os.environ['HW_WORKER_TOKEN']); "
         "os.chmod(p/'worker.token',0o600)"
     )
@@ -68,6 +63,13 @@ def main():
         "Private Playwright test runner. POST /run with {archive_b64, code_digest}; requires Bearer HMAC token.",
         {"HW_WORKER_TOKEN_FILE": "/opt/hackwin/private/worker.token"},
     )
+    probe = client.exec(
+        TEMPLATE,
+        ["python", "-c", "import time,urllib.request; time.sleep(2); print(urllib.request.urlopen('http://127.0.0.1:8090/health',timeout=5).read().decode())"],
+        timeout_ms=15000,
+    )
+    if probe.get("exit_status", 0) != 0 or '"status":"ready"' not in str(probe.get("stdout", "")):
+        raise SystemExit("Tester service did not pass its local health check")
     checkpoint = client.checkpoint(TEMPLATE, "hackathon-win-playwright-deps-ready")
     checkpoint_id = checkpoint.get("id") or checkpoint.get("checkpoint", {}).get("id")
     if not checkpoint_id:
