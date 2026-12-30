@@ -23,13 +23,17 @@ def stdout(result):
 def main():
     if len(TOKEN) < 32:
         raise SystemExit("SPRITES_WORKER_SHARED_TOKEN must be at least 32 characters")
-    client = sr.SpritesClient()
+    client = sr.SpritesClient(timeout=600)
     names = {item.get("name") for item in client.list_sprites()}
     if TEMPLATE not in names:
         client.create_sprite(TEMPLATE, IMAGE, ["hw-tester"], ephemeral=False)
     else:
         # Do not silently replace an existing image or its filesystem.
-        print("Template already exists; preserving its image and disk.")
+        existing = client.get_sprite(TEMPLATE)
+        configured_image = (existing.get("config") or {}).get("image_url")
+        if configured_image != IMAGE:
+            raise SystemExit("Existing template uses a different image; refusing to overwrite it.")
+        print("Template already exists with the expected Playwright image.")
     source = pathlib.Path(__file__).resolve().parent
     bundle = {
         "sprite_tester_service.py": (source / "sprite_tester_service.py").read_text(),
@@ -76,12 +80,22 @@ def main():
         "(p/'sprite_builder_bridge.py').write_bytes(base64.b64decode(os.environ['HW_BRIDGE_B64']))"
     )
     client.exec(BUILDER, ["python3", "-c", install_bridge], {"HW_BRIDGE_B64": encoded_bridge})
-    grant = client.create_service_grant(
-        "hw-builder-to-tester",
-        "test-runner",
-        "hw-builder",
-        "hw-tester",
-    )
+    grants = client.list_service_grants()
+    grant = next((g for g in grants if g.get("id") == "hw-builder-to-tester"), None)
+    if grant:
+        if (
+            grant.get("service_name") != "test-runner"
+            or grant.get("source") != {"labels_all": ["hw-builder"]}
+            or grant.get("target") != {"labels_all": ["hw-tester"]}
+        ):
+            raise SystemExit("Existing Builder→Tester grant has unexpected scope; refusing to modify it.")
+    else:
+        grant = client.create_service_grant(
+            "hw-builder-to-tester",
+            "test-runner",
+            "hw-builder",
+            "hw-tester",
+        )
     print(json.dumps({
         "template": TEMPLATE,
         "image": IMAGE,
