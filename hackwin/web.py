@@ -433,7 +433,8 @@ class Handler(BaseHTTPRequestHandler):
                 data.get("key"),
                 data.get("host"),
             )
-            if (                provider not in vault.CATALOG
+            if (
+                provider not in vault.CATALOG
                 or not isinstance(key, str)
                 or not key
                 or len(key) > 4096
@@ -632,7 +633,8 @@ class Handler(BaseHTTPRequestHandler):
                     {
                         "message": "Isolated test process started as nobody (PID "
                         + str(pid)
-                        + "). Secrets are not inherited."                    },
+                        + "). Secrets are not inherited."
+                    },
                 )
             if cmd == "build":
                 if preview_status(hid) == "running":
