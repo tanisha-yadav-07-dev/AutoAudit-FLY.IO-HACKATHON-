@@ -12,9 +12,8 @@ class SpritesRuntimeTests(unittest.TestCase):
         self.assertEqual(sprites_runtime.API_VERSION, "2026-12-01")
 
     def test_missing_token_fails_closed(self):
-        with patch.dict("os.environ", {}, clear=True):
-            with self.assertRaises(sprites_runtime.SpritesNotConfigured):
-                sprites_runtime.SpritesClient()
+        with patch.dict("os.environ", {}, clear=True), self.assertRaises(sprites_runtime.SpritesNotConfigured):
+            sprites_runtime.SpritesClient()
 
     def test_invalid_sprite_name_rejected(self):
         with patch.dict("os.environ", {"SPRITES_API_TOKEN": "x" * 32}):
