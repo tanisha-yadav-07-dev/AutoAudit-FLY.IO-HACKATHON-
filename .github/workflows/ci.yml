@@ -29,7 +29,7 @@ jobs:
       - name: Lint
         run: ruff check .
       - name: Static security scan
-        run: bandit -q -r . -x ./test_security.py ./runner_integration_test.py
+        run: bandit -q -r . -x ./test_security.py,./runner_integration_test.py
       - name: Dependency audit
         run: pip-audit -r requirements.txt
       - name: Unit and security tests
