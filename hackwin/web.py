@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 import agents
 import broker
+import sprites_runtime
 import vault
 from brain import Brain
 
@@ -60,7 +61,7 @@ def consume_ai_budget(session, units):
 
 PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Hackathon Win · Control room</title><style>
 :root{font-family:Inter,ui-sans-serif,system-ui;color:#edf2f8;background:#090d14;font-synthesis:none}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% 0,#17243a 0,transparent 42%),#090d14;min-height:100vh}.wrap{max-width:1100px;margin:auto;padding:42px 22px}.top{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:38px}.brand{font-size:13px;letter-spacing:.22em;color:#aabbd0}.brand b{color:#fff}.muted{color:#8fa0b5}.project-button{display:block;width:100%;text-align:left;margin:7px 0}.login-panel{max-width:460px;margin:10vh auto}.separator{border:0;border-top:1px solid #273548;margin:22px 0}.gate-gap{margin-top:22px}.gate-small{margin-top:18px}.panel{background:#111925;border:1px solid #273548;border-radius:18px;padding:22px;margin:16px 0;box-shadow:0 18px 50px #0003}.hero{padding:30px}.eyebrow{color:#7dd3fc;font-size:11px;letter-spacing:.2em;text-transform:uppercase}h1{font-size:clamp(32px,5vw,52px);letter-spacing:-.04em;margin:12px 0}h2{font-size:18px;margin:0 0 12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{border:1px solid #4b789b;background:#17334a;color:#f3f8fc;padding:11px 15px;border-radius:10px;font-weight:650;cursor:pointer}.btn.secondary{background:#17212d;border-color:#344458}.btn.danger{background:#3a2028;border-color:#75404b}.btn:disabled{opacity:.5;cursor:wait}input,textarea,select{width:100%;background:#0b121c;border:1px solid #344458;border-radius:9px;padding:12px;color:#fff;margin:8px 0 14px}textarea{min-height:95px;resize:vertical}.actions{display:flex;gap:9px;flex-wrap:wrap}.item{border-top:1px solid #273548;padding:16px 0}.item:first-child{border:0}.status{font-size:12px;color:#9cc9df}.hidden{display:none}.notice{padding:12px;border-radius:10px;background:#18283a;color:#c4d7e8;margin:12px 0;white-space:pre-wrap}.pill{display:inline-block;border:1px solid #36546b;border-radius:20px;padding:3px 9px;font-size:11px;margin-right:6px}.gate{border-left:3px solid #e2b76c;padding-left:12px}.small{font-size:12px}.right{display:flex;gap:8px;align-items:center}@media(max-width:600px){.wrap{padding:22px 14px}.top{align-items:flex-start}.hero{padding:22px}}
-</style></head><body><main class="wrap"><header class="top"><div class="brand"><b>HACKATHON</b> / WIN CONTROL ROOM</div><div class="right"><span class="muted small">PRIVATE WORKSPACE</span><button class="btn secondary" id="logout" data-action="logout" hidden>Sign out</button></div></header><section id="login" class="panel login-panel"><div class="eyebrow">Restricted access</div><h2>Sign in to your workspace</h2><form id="loginForm"><label class="small muted" for="password">Admin password</label><input id="password" type="password" autocomplete="current-password" minlength="16" required><button class="btn" type="submit">Unlock workspace</button></form><div id="loginError" class="notice hidden"></div><p class="muted small">Access is limited to the configured project owner.</p></section><section id="app" class="hidden"><div class="panel hero"><div class="eyebrow">Agentic hackathon workflow</div><h1>Build with evidence.<br>Submit with control.</h1><p class="muted">Three explicit human approval gates. Agents can research and prepare; they cannot register, publish, or submit on your behalf.</p><div class="actions"><button class="btn" data-action="discover">Discover hackathons</button><button class="btn secondary" data-action="refresh">Refresh projects</button></div><div id="notice" class="notice hidden"></div></div><div class="grid"><section class="panel"><h2>Shared project state</h2><p class="muted small">Persisted hackathons, approvals and agent outputs.</p><div id="projects"></div></section><section class="panel"><h2>Connected providers</h2><p class="muted small">Only connection status is shown. Secret values remain server-side.</p><div id="providers"></div><div class="item"><label for="provider">Connect provider</label><select id="provider"><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option><option value="resend">Resend</option><option value="stripe">Stripe test mode</option><option value="supabase">Supabase</option></select><input id="supabaseUrl" type="url" placeholder="https://PROJECTREF.supabase.co" autocomplete="off" class="hidden"><input id="providerKey" type="password" placeholder="Paste provider key" autocomplete="off" spellcheck="false"><button class="btn secondary" data-action="connect">Encrypt and save key</button><p class="muted small">Key is sent over HTTPS, encrypted server-side, never returned to this page, and cleared from the input after the request.</p></div></section></div><section class="panel"><h2>Selected hackathon</h2><p id="selectedHint" class="muted">Choose a project from the left.</p><div id="detail" class="hidden"><div id="projectMeta"></div><div class="gate"><b>Gate 1 · Registration</b><p class="muted small">Review official rules and register on the host website yourself. Approval records your decision; it does not submit a registration.</p><button class="btn secondary" data-approve="register">Approve registration review</button></div><hr class="separator"><b>Idea coach</b><div id="chatlog" class="muted small"></div><textarea id="message" placeholder="Describe or refine your idea."></textarea><button class="btn" data-action="chat">Send to idea coach</button><div class="gate gate-gap"><b>Gate 2 · Idea</b><p class="muted small">Approve the current idea after reviewing the coach's critique.</p><button class="btn secondary" data-approve="idea">Approve idea</button></div><hr class="separator"><b>API requirement review</b><p class="muted small">The agent proposes minimal provider access. You must inspect each method and path.</p><button class="btn secondary" data-action="needs">Analyse API needs</button><div id="needs"></div><button class="btn secondary" data-approve="access">Approve proposed API access</button><div class="gate gate-small"><b>Build and quality checks</b><p class="muted small">Code generation is not execution approval. Review generated files before running any build.</p><div class="actions"><button class="btn secondary" data-action="build">Build project</button><button class="btn secondary" data-action="run">Start isolated test run</button><button class="btn secondary" data-action="stop">Stop test run</button><button class="btn secondary" data-action="qa">Run QA</button><button class="btn secondary" data-action="package">Prepare submission pack</button><p id="previewStatus" class="muted small">Test run stopped.</p></div></div><div class="gate gate-small"><b>Gate 3 · Submission</b><p class="muted small">Final package approval only. You submit manually on the hackathon site.</p><button class="btn danger" data-approve="submit">Approve submission package</button></div></div></section></section></main><script>
+</style></head><body><main class="wrap"><header class="top"><div class="brand"><b>HACKATHON</b> / WIN CONTROL ROOM</div><div class="right"><span class="muted small">PRIVATE WORKSPACE</span><button class="btn secondary" id="logout" data-action="logout" hidden>Sign out</button></div></header><section id="login" class="panel login-panel"><div class="eyebrow">Restricted access</div><h2>Sign in to your workspace</h2><form id="loginForm"><label class="small muted" for="password">Admin password</label><input id="password" type="password" autocomplete="current-password" minlength="16" required><button class="btn" type="submit">Unlock workspace</button></form><div id="loginError" class="notice hidden"></div><p class="muted small">Access is limited to the configured project owner.</p></section><section id="app" class="hidden"><div class="panel hero"><div class="eyebrow">Agentic hackathon workflow</div><h1>Build with evidence.<br>Submit with control.</h1><p class="muted">Three explicit human approval gates. Agents can research and prepare; they cannot register, publish, or submit on your behalf.</p><div class="actions"><button class="btn" data-action="discover">Discover hackathons</button><button class="btn secondary" data-action="refresh">Refresh projects</button></div><div id="notice" class="notice hidden"></div></div><div class="grid"><section class="panel"><h2>Shared project state</h2><p class="muted small">Persisted hackathons, approvals and agent outputs.</p><div id="projects"></div></section><section class="panel"><h2>Connected providers</h2><p class="muted small">Only connection status is shown. Secret values remain server-side.</p><div id="providers"></div><div class="item"><label for="provider">Connect provider</label><select id="provider"><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option><option value="resend">Resend</option><option value="stripe">Stripe test mode</option><option value="supabase">Supabase</option></select><input id="supabaseUrl" type="url" placeholder="https://PROJECTREF.supabase.co" autocomplete="off" class="hidden"><input id="providerKey" type="password" placeholder="Paste provider key" autocomplete="off" spellcheck="false"><button class="btn secondary" data-action="connect">Encrypt and save key</button><p class="muted small">Key is sent over HTTPS, encrypted server-side, never returned to this page, and cleared from the input after the request.</p></div></section></div><section class="panel"><h2>Selected hackathon</h2><p id="selectedHint" class="muted">Choose a project from the left.</p><div id="detail" class="hidden"><div id="projectMeta"></div><div class="gate"><b>Gate 1 · Registration</b><p class="muted small">Review official rules and register on the host website yourself. Approval records your decision; it does not submit a registration.</p><button class="btn secondary" data-approve="register">Approve registration review</button></div><hr class="separator"><b>Idea coach</b><div id="chatlog" class="muted small"></div><textarea id="message" placeholder="Describe or refine your idea."></textarea><button class="btn" data-action="chat">Send to idea coach</button><div class="gate gate-gap"><b>Gate 2 · Idea</b><p class="muted small">Approve the current idea after reviewing the coach's critique.</p><button class="btn secondary" data-approve="idea">Approve idea</button></div><hr class="separator"><b>API requirement review</b><p class="muted small">The agent proposes minimal provider access. You must inspect each method and path.</p><button class="btn secondary" data-action="needs">Analyse API needs</button><div id="needs"></div><button class="btn secondary" data-approve="access">Approve proposed API access</button><div class="gate gate-small"><b>Build and quality checks</b><p class="muted small">The Tester uses a private Sprites 2 Playwright service, a fresh ephemeral fork, and returns screenshots plus test evidence. Code generation is not execution approval.</p><div class="actions"><button class="btn secondary" data-action="sprite-status">Check Sprites setup</button><button class="btn secondary" data-action="build">Build project</button><button class="btn secondary" data-action="run">Start isolated test run</button><button class="btn secondary" data-action="stop">Stop test run</button><button class="btn secondary" data-action="qa">Run QA</button><button class="btn secondary" data-action="package">Prepare submission pack</button><p id="previewStatus" class="muted small">Test run stopped.</p></div></div><div class="gate gate-small"><b>Gate 3 · Submission</b><p class="muted small">Final package approval only. You submit manually on the hackathon site.</p><button class="btn danger" data-approve="submit">Approve submission package</button></div></div></section></section></main><script>
 let csrf='',active='';
 const $=id=>document.getElementById(id);
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:body?JSON.stringify(body):undefined,credentials:'same-origin'});let j={};try{j=await r.json()}catch{}if(r.status===401&&path!=='/auth/login'){showLogin();throw Error('Session expired')}if(!r.ok)throw Error(j.error||'Request failed');return j}
@@ -72,7 +73,7 @@ async function logout(){try{await api('/auth/logout',{})}finally{csrf='';showLog
 async function refresh(){try{const j=await api('/api/state');$('projects').innerHTML='';j.projects.forEach(p=>{const b=document.createElement('button');b.className='btn secondary project-button';b.textContent=p.name+' · '+p.id;b.onclick=()=>select(p.id);$('projects').append(b)});$('providers').innerHTML=j.providers.map(p=>'<div class="item">'+p.name+' <span class="pill">'+(p.connected?'CONNECTED':'NOT CONNECTED')+'</span></div>').join('');if(active)await select(active)}catch(e){note(e.message)}}
 async function select(id){active=id;const j=await api('/api/project/'+id);$('detail').classList.remove('hidden');$('selectedHint').textContent='';$('projectMeta').innerHTML='<h2>'+esc(j.info.name)+'</h2><p class="muted small">'+esc(j.info.deadline||'Deadline unverified')+' · '+esc(j.info.eligible||'unverified')+'</p><p><a target="_blank" rel="noopener noreferrer" href="'+esc(j.info.url)+'">Open official hackathon page</a></p><p class="muted small">Idea: '+esc(j.idea||'Not recorded yet')+'</p>';const c=j.chat||[];$('chatlog').textContent=c.map(x=>(x.student?'You: '+x.student:'Coach: '+x.coach)).join('\n');$('previewStatus').textContent='Test run: '+(j.preview||'stopped');$('needs').textContent=(j.brief?'Host research: '+JSON.stringify(j.brief,null,2)+'\n\n':'')+(j.needs?'Proposed API access: '+JSON.stringify(j.needs,null,2):'No API access plan proposed.')}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-async function act(cmd){if(!active&&cmd!=='discover')return note('Select a hackathon first.');try{note('Working…');const j=await api('/api/action',{cmd,hid:active});note(j.message||'Completed.');await refresh()}catch(e){note(e.message)}}
+async function act(cmd){if(!active&&cmd!=='discover'&&cmd!=='sprite-status')return note('Select a hackathon first.');try{note('Working…');const j=await api('/api/action',{cmd,hid:active});note(j.message||'Completed.');await refresh()}catch(e){note(e.message)}}
 async function chat(){if(!active)return;try{const j=await api('/api/chat',{hid:active,message:$('message').value});$('message').value='';note(j.reply);await select(active)}catch(e){note(e.message)}}
 $('provider').addEventListener('change',()=>{$('supabaseUrl').classList.toggle('hidden',$('provider').value!=='supabase')});
 async function connectProvider(){const provider=$('provider').value;const key=$('providerKey').value;const host=provider==='supabase'?$('supabaseUrl').value:'';if(!key)return note('Enter the provider key first.');try{const j=await api('/api/provider/connect',{provider,key,host});note(j.message);await refresh()}catch(e){note(e.message)}finally{$('providerKey').value=''}}
@@ -549,7 +550,7 @@ class Handler(BaseHTTPRequestHandler):
                 if (
                     not report
                     or report.get("fails")
-                    or report.get("code") != agents.digest(agents.read_files(folder))
+                    or report.get("code_digest") != agents.digest(agents.read_files(folder))
                     or not brain.get(hid, "package")
                     or brain.get(hid, "package").get("code_digest")
                     != agents.digest(agents.read_files(folder))
@@ -580,6 +581,36 @@ class Handler(BaseHTTPRequestHandler):
                     200,
                     {"message": "Discovery complete. New records: " + ", ".join(new)},
                 )
+            if cmd == "sprite-status":
+                try:
+                    client = sprites_runtime.SpritesClient()
+                    visible = client.list_sprites()
+                    names = sorted(
+                        item.get("name", "")
+                        for item in visible
+                        if isinstance(item, dict) and item.get("name")
+                    )
+                    required = (
+                        os.environ.get("SPRITES_BUILDER_SPRITE", ""),
+                        os.environ.get("SPRITES_TESTER_TEMPLATE", ""),
+                        os.environ.get("SPRITES_TESTER_CHECKPOINT", ""),
+                    )
+                    ready = all(required) and bool(os.environ.get("SPRITES_WORKER_SHARED_TOKEN"))
+                    return self.send_json(
+                        200,
+                        {
+                            "message": (
+                                "Sprites API reachable. Builder/template/checkpoint/worker token "
+                                + ("are configured." if ready else "still need configuration.")
+                                + " Visible Sprites: " + (", ".join(names) if names else "none")
+                            )
+                        },
+                    )
+                except sprites_runtime.SpritesError:
+                    return self.send_json(
+                        503,
+                        {"error": "Sprites API is not configured or is unavailable. No local QA fallback was run."},
+                    )
             info = brain.get(hid, "info")
             if not info or not brain.approved(
                 hid, "register", brain.approval_artifact(hid, "register")
@@ -685,25 +716,44 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 )
             if cmd == "qa":
-                if preview_status(hid) != "running":
+                if not brain.approved(
+                    hid, "idea", brain.approval_artifact(hid, "idea")
+                ) or not brain.approved(
+                    hid, "access", brain.approval_artifact(hid, "access")
+                ):
                     return self.send_json(
-                        409, {"error": "Start the isolated test run before QA"}
+                        403, {"error": "Approve the current idea and exact API requirements before QA"}
                     )
-                import clicker
-                import qa
-
-                report = qa.run(3000)
-                report["fails"].extend(clicker.run(3000))
-                report["code"] = agents.digest(
-                    agents.read_files(
-                        os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
+                folder = os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
+                if not os.path.isfile(os.path.join(folder, "app.py")):
+                    return self.send_json(409, {"error": "Build the project before running the remote Tester"})
+                if not all((
+                    os.environ.get("SPRITES_TESTER_TEMPLATE"),
+                    os.environ.get("SPRITES_TESTER_CHECKPOINT"),
+                    os.environ.get("SPRITES_BUILDER_SPRITE"),
+                )):
+                    return self.send_json(
+                        503,
+                        {"error": "Sprites 2 Tester is not provisioned. Remote QA is blocked; no local fallback will be reported as a pass."},
                     )
-                )
+                try:
+                    report = sprites_runtime.run_remote_qa(
+                        agents.read_files(folder),
+                        os.environ["SPRITES_TESTER_TEMPLATE"],
+                        os.environ["SPRITES_TESTER_CHECKPOINT"],
+                        os.path.join(folder, "evidence"),
+                    )
+                except (sprites_runtime.SpritesError, ValueError, OSError):
+                    return self.send_json(
+                        503,
+                        {"error": "The isolated Sprites Tester could not complete. No QA pass was recorded; inspect Sprites service state and retry."},
+                    )
+                report["code_digest"] = agents.digest(agents.read_files(folder))
                 brain.put(hid, "qa", report)
                 return self.send_json(
                     200,
                     {
-                        "message": "QA complete: "
+                        "message": "Remote Playwright QA complete: "
                         + str(len(report["fails"]))
                         + " failures. "
                         + json.dumps(report, indent=2)
@@ -715,7 +765,7 @@ class Handler(BaseHTTPRequestHandler):
                 if (
                     not report
                     or report.get("fails")
-                    or report.get("code") != agents.digest(agents.read_files(folder))
+                    or report.get("code_digest") != agents.digest(agents.read_files(folder))
                 ):
                     return self.send_json(
                         403,
