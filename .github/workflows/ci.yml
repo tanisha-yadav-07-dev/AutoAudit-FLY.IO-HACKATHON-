@@ -13,16 +13,24 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: hackwin
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-      - name: Install
-        run: pip install -e ".[dev]"
+          cache-dependency-path: hackwin/requirements.txt
+      - name: Install runtime and scanners
+        run: pip install -r requirements.txt ruff bandit pip-audit
       - name: Lint
         run: ruff check .
-      - name: Tests
-        run: pytest -q
+      - name: Static security scan
+        run: bandit -q -r . -x ./test_security.py
+      - name: Dependency audit
+        run: pip-audit -r requirements.txt
+      - name: Unit and security tests
+        run: python -m unittest -v
