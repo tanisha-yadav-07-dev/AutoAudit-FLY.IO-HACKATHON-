@@ -38,5 +38,8 @@ jobs:
         run: |
           sudo groupadd --system pwuser || true
           sudo env PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" "$(command -v python)" runner_integration_test.py
-      - name: Build production Docker image
+      - name: Build production Fly dashboard image
+        working-directory: .
         run: docker build --pull --tag hackwin-ci:latest .
+      - name: Build isolated Playwright Tester image
+        run: docker build --pull --file Dockerfile.tester --tag hackwin-tester-ci:latest .
