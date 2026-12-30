@@ -9,7 +9,7 @@ A private, human-gated hackathon research and build workspace. It discovers cand
 - **Agents**: LLM calls return untrusted data. Deterministic Python validation filters provider names, methods, paths, file paths, and output sizes.
 - **Vault**: Fernet authenticated encryption at rest. Master key comes from the `VAULT_KEY` environment secret. Provider keys are never committed to Git. Supabase accepts only a publishable key or a legacy `anon` JWT, never `service_role`.
 - **Provider gateway**: binds only to loopback; exact provider + HTTP method + exact path grants; fixed provider hosts (Supabase project refs are strictly validated); redirects, query strings, path traversal and unapproved methods are rejected; one-hour TTL, request cap and bounded concurrency.
-- **Generated code**: not executed by the control room. Inspect it first. The `hw-run` wrapper runs generated code as `nobody` with a cleared environment and only the temporary scoped gateway grant. This is a basic process boundary, **not a hardened container sandbox**. Use a separate throwaway Fly Machine for untrusted generated code.
+- **Generated code**: launched only after the human approval gates. A narrow root supervisor with no Fly secrets starts `app.py` as `nobody` with a cleared environment, no-new-privileges, CPU/address-space/file/process limits, and only a temporary scoped gateway grant. It opens only the active project's directory to that process; other project directories remain owner-only. The gateway token is never sent to the browser. This is a basic process boundary, **not a hardened container sandbox**: same-kernel isolation and unrestricted outbound networking remain. Use a separate throwaway Fly Machine for genuinely untrusted code.
 
 ## Human approval gates
 
@@ -94,48 +94,38 @@ fly logs -a YOUR_APP_NAME
 
 5. Open `https://YOUR_APP_NAME.fly.dev` and sign in with the generated admin password. Store it in a password manager. Do not paste secrets into chat, GitHub, issue comments, or screenshots.
 
-To connect an AI provider after deployment, use the Fly SSH console and enter the key interactively:
-
-```bash
-fly ssh console -a YOUR_APP_NAME
-hw connect anthropic
-# or: hw connect openai
-```
-
-The master key and provider keys persist encrypted on the volume. Back up the volume securely. Losing `VAULT_KEY` makes the encrypted provider vault unrecoverable. If using OpenAI, also set `LLM=openai` and `MODEL` to a model enabled for your account; for Anthropic, `LLM=anthropic` is optional and `MODEL` should be a model enabled on your account. Set provider spending limits in that provider's dashboard.
+To connect an AI provider after deployment, sign in to the HTTPS control room and enter the key in the **Connect provider** field. For Supabase, also enter the exact project URL; only publishable/anon keys are accepted. Keys are encrypted server-side and are never returned to the browser. The master key and provider keys persist encrypted on the volume. Back up the volume securely. Losing `VAULT_KEY` makes the encrypted provider vault unrecoverable. If using OpenAI, also set `LLM=openai` and `MODEL` to a model enabled for your account; for Anthropic, `LLM=anthropic` is optional and `MODEL` should be a model enabled on your account. Set provider spending limits in that provider's dashboard.
 
 ## Generated project workflow
 
 After the first and second approvals and API-access approval:
 
 - Click **Build project** in the control room.
-- Review generated files in `/data/workspace/ID` using the SSH console.
-- Never run generated code as the vault-owning user.
-- If you choose to run it, start the gateway in one SSH console: `hw gateway ID`.
-- In a second console, set the printed temporary `GATEWAY_TOKEN` only in that shell and run the project with `hw-run ID COMMAND...`.
-- Run QA against a locally running generated app on port 3000. QA is not a penetration test or a security certification.
+- Inspect generated source through a read-only Fly SSH console session under `/data/workspace/ID`; do not run it manually as the app user and do not treat model review as proof of safety.
+- Click **Start isolated test run**. The server launches the required `app.py` entry point as `nobody`, with a clean environment and short-lived API grants.
+- Click **Run QA** to execute local HTTP and browser checks against port 3000. Stop the test run when finished.
+- Click **Prepare submission pack** only after QA passes. Gate 3 binds approval to the current hackathon, idea, API requirements, package and exact code digest. QA is not a penetration test or a security certification.
 
 ## Security limitations and verification
 
-- Nine unit/security tests pass. `ruff check .` passes; Bandit reports no actionable findings (the documented 0.0.0.0 bind is required by Fly); `pip-audit` reports no known vulnerabilities in the pinned Python requirements.
+- Eleven unit/security tests pass. `ruff check .` passes; Bandit reports no actionable findings (the documented 0.0.0.0 bind is required by Fly); `pip-audit` reports no known vulnerabilities in the pinned Python requirements.
 - Chromium browser tests passed for the login/logout flow and dashboard at 375px, 768px and 1440px. The local HTTP security smoke test passed its 100-request probe and exposure checks.
-- No external provider calls, real hackathon registration, app submission, Docker image build, or Fly deployment has been run. The Fly app still needs to be created and configured in the account that owns it.
-- The web UI is password-protected, but a single-admin password is not MFA. Use a long unique password, protect Fly account access, and do not share the app URL or credentials.
+- No external provider calls, real hackathon registration, app submission, Docker image build, or Fly deployment has been run. The privileged Unix-socket runner has not been exercised inside the final Docker image; Sprite itself runs as an unprivileged user and cannot validate its root-only startup path. The Fly app still needs to be created and configured in the account that owns it.
+- The web UI is password-protected, but a single-admin password is not MFA. Use a long unique password, protect Fly account access, and do not share the app URL or credentials. Provider keys can be entered in the authenticated HTTPS UI; the browser never receives the stored key back. A per-session hourly AI action budget and provider-connection limit reduce accidental or abusive spend.
 - The gateway has exact path grants but is not a general-purpose secure API proxy. Only use short-lived, low-privilege provider keys.
-- `hw-run` is a basic Unix user separation, not a full sandbox. It does not guarantee protection from kernel vulnerabilities, resource exhaustion, or every local side channel.
+- The runner is a basic process boundary, not a hardened container sandbox. It does not block all outbound networking or guarantee protection from kernel vulnerabilities, all resource exhaustion, or every local side channel. Use a disposable isolated machine for genuinely untrusted code.
 - LLM prompt instructions are not a security boundary. Model output remains untrusted; deterministic validation is required and code review is still necessary.
 - Do not put personal, school, payment, or other sensitive user data into prompts or generated projects.
 - This project is an automation aid, not a security certification or guarantee that generated apps are safe.
 
 ## Files
 
-- `web.py` — authenticated owner control room
+- `web.py` — authenticated owner control room and isolated test-run supervisor
+- `runner.py` — narrow Unix-socket supervisor; it receives no Fly secrets, restricts project-directory visibility, and only launches a fixed `app.py` command as `nobody`
 - `main.py` — CLI workflow and approval fallback
 - `agents.py` — discovery, research, idea coaching, requirements and build orchestration
-- `brain.py` — SQLite shared state and approvals
+- `brain.py` — SQLite shared state and approvals
 - `vault.py` — encrypted provider key vault
 - `broker.py` — exact-scope local provider gateway
 - `qa.py`, `clicker.py` — local HTTP and browser smoke tests
-- `hw`, `hw-run` — Fly SSH command wrappers
 - `Dockerfile`, `fly.toml`, `start.sh` — Fly runtime configuration
- 
