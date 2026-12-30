@@ -816,6 +816,7 @@ class Handler(BaseHTTPRequestHandler):
                 if (
                     not report
                     or report.get("fails")
+                    or report.get("cleanup_warning")
                     or report.get("code_digest") != agents.digest(agents.read_files(folder))
                 ):
                     return self.send_json(
