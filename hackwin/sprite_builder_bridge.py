@@ -5,6 +5,12 @@ import re
 import urllib.error
 import urllib.request
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
 def main():
     url = __import__("os").environ.get("HW_TESTER_URL", "")
     token = __import__("os").environ.get("HW_WORKER_TOKEN", "")
@@ -31,7 +37,7 @@ def main():
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=620) as response:
+        with OPENER.open(request, timeout=620) as response:
             raw = response.read(9 * 1024 * 1024 + 1)
             if len(raw) > 9 * 1024 * 1024:
                 raise ValueError("tester response too large")
