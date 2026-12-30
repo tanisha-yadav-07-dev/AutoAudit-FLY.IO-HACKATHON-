@@ -29,6 +29,27 @@ def main():
         if configured_image != IMAGE:
             raise SystemExit("Existing template uses a different image; refusing to overwrite it.")
         print("Template already exists with the expected Playwright image.")
+    # Egress is deny-by-default: the Tester needs no public internet access.
+    tester_policy = [{"action": "deny", "domain": "*"}]
+    current_tester_policy = client.get_network_policy(TEMPLATE).get("rules", [])
+    if not current_tester_policy:
+        client.set_network_policy(TEMPLATE, tester_policy)
+    elif current_tester_policy != tester_policy:
+        raise SystemExit("Tester template has a different network policy; refusing to replace it.")
+
+    # The Builder bridge may only POST to a private Sprite service's /run endpoint.
+    builder_policy = [{
+        "action": "allow",
+        "domain": "*.sprite.internal",
+        "methods": ["POST"],
+        "paths": ["/run"],
+    }]
+    current_builder_policy = client.get_network_policy(BUILDER).get("rules", [])
+    if not current_builder_policy:
+        client.set_network_policy(BUILDER, builder_policy)
+    elif current_builder_policy != builder_policy:
+        raise SystemExit("Builder Sprite has a different network policy; refusing to replace it.")
+
     source = pathlib.Path(__file__).resolve().parent
     bundle = {
         "sprite_tester_service.py": (source / "sprite_tester_service.py").read_text(),
