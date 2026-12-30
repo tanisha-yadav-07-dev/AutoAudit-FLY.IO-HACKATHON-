@@ -16,6 +16,12 @@ import zipfile
 from pathlib import PurePosixPath
 
 API_ROOT = "https://api.sprites.dev/v1"
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+API_OPENER = urllib.request.build_opener(NoRedirect)
 API_VERSION = "2026-12-01"
 PLAYWRIGHT_IMAGE = "mcr.microsoft.com/playwright/python:v1.66.0-noble"
 MAX_ARCHIVE = 4 * 1024 * 1024
@@ -45,6 +51,8 @@ class SpritesClient:
         return value
 
     def request(self, method, path, payload=None, max_bytes=MAX_OUTPUT):
+        if method not in ("GET", "POST", "PUT", "DELETE"):
+            raise ValueError("Unsupported Sprites API method")
         if not isinstance(path, str) or not path.startswith("/") or "?" in path or "#" in path:
             raise ValueError("Invalid Sprites API path")
         if not re.fullmatch(r"/[A-Za-z0-9_./{}-]+", path):
@@ -62,7 +70,7 @@ class SpritesClient:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with API_OPENER.open(request, timeout=self.timeout) as response:
                 raw = response.read(max_bytes + 1)
                 if len(raw) > max_bytes:
                     raise SpritesError("Sprites API response exceeded the size limit")
@@ -294,7 +302,7 @@ def run_remote_qa(files, template, checkpoint_id, evidence_dir):
             report = json.loads(stdout.strip().splitlines()[-1])
         except json.JSONDecodeError:
             raise SpritesError("Builder bridge returned an invalid Tester report") from None
-        if result.get("exit_status", 0) != 0 or report.get("code_digest") != digest or not isinstance(report.get("fails"), list):
+        if bridge.get("exit_status", 0) != 0 or report.get("code_digest") != digest or not isinstance(report.get("fails"), list):
             raise SpritesError("Tester evidence did not match the submitted code")
         evidence = report.pop("evidence_b64", "")
         if evidence:
