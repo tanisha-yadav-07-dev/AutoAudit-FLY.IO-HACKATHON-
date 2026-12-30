@@ -90,6 +90,14 @@ class SpritesClient:
                 raise SpritesError("Sprites API operation failed")
             return events[-1]
 
+    def get_sprite(self, sprite):
+        self._name(sprite)
+        return self.request("GET", "/sprites/%s" % sprite)
+
+    def list_service_grants(self):
+        result = self.request("GET", "/service-grants")
+        return result.get("service_grants", result.get("grants", [])) if isinstance(result, dict) else []
+
     def list_sprites(self):
         result = self.request("GET", "/sprites")
         return result.get("sprites", []) if isinstance(result, dict) else []
@@ -250,7 +258,7 @@ def make_project_archive(files):
 
 def run_remote_qa(files, template, checkpoint_id, evidence_dir):
     """Run Playwright through a private Builder→Tester service grant on an ephemeral fork."""
-    client = SpritesClient()
+    client = SpritesClient(timeout=630)
     template = client._name(template)
     builder = client._name(os.environ.get("SPRITES_BUILDER_SPRITE", ""))
     shared_token = os.environ.get("SPRITES_WORKER_SHARED_TOKEN", "")
@@ -286,12 +294,12 @@ def run_remote_qa(files, template, checkpoint_id, evidence_dir):
             report = json.loads(stdout.strip().splitlines()[-1])
         except json.JSONDecodeError:
             raise SpritesError("Builder bridge returned an invalid Tester report") from None
-        if report.get("code_digest") != digest or not isinstance(report.get("fails"), list):
+        if result.get("exit_status", 0) != 0 or report.get("code_digest") != digest or not isinstance(report.get("fails"), list):
             raise SpritesError("Tester evidence did not match the submitted code")
         evidence = report.pop("evidence_b64", "")
         if evidence:
             raw = base64.b64decode(evidence, validate=True)
-            if len(raw) > 8 * 1024 * 1024:
+            if len(raw) > 6 * 1024 * 1024:
                 raise SpritesError("Tester evidence exceeded the size limit")
             os.makedirs(evidence_dir, mode=0o700, exist_ok=True)
             target = os.path.join(evidence_dir, "playwright-evidence.zip")
