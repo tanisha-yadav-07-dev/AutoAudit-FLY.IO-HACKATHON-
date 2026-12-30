@@ -77,7 +77,7 @@ class SpritesClient:
             },
         )
         try:
-            with API_OPENER.open(request, timeout=self.timeout) as response:
+            with API_OPENER.open(request, timeout=self.timeout) as response:  # nosec B310 - fixed HTTPS Sprites API origin
                 raw = response.read(max_bytes + 1)
                 if len(raw) > max_bytes:
                     raise SpritesError("Sprites API response exceeded the size limit")
