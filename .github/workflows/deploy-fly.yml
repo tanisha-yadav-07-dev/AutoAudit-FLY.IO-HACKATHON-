@@ -1,0 +1,63 @@
+name: Deploy Hackathon Win to Fly.io
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - "fly.toml"
+      - "hackwin/**"
+      - ".github/workflows/deploy-fly.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fly-hack-win-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check Fly deploy credential
+        id: credential
+        env:
+          FLY_API_TOKEN: \${{ secrets.FLY_API_TOKEN }}
+        run: |
+          if [ -n "$FLY_API_TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "FLY_API_TOKEN is not configured; deployment is skipped."
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.credential.outputs.available == 'true'
+
+      - name: Install pinned flyctl
+        if: steps.credential.outputs.available == 'true'
+        uses: superfly/flyctl-actions/setup-flyctl@v1.5
+        with:
+          version: 0.5.19
+
+      - name: Deploy root Fly app configuration
+        if: steps.credential.outputs.available == 'true'
+        run: flyctl deploy --remote-only --config fly.toml --app hack-win
+        env:
+          FLY_API_TOKEN: \${{ secrets.FLY_API_TOKEN }}
+
+      - name: Verify deployed endpoint responds
+        if: steps.credential.outputs.available == 'true'
+        run: |
+          for attempt in $(seq 1 18); do
+            if curl --fail --silent --show-error https://hack-win.fly.dev/ -o /tmp/hack-win-home.html; then
+              grep -q "Workspace setup required\|Hackathon Win" /tmp/hack-win-home.html
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Fly endpoint did not become healthy."
+          exit 1
