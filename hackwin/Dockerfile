@@ -6,8 +6,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# libatomic1 is required by Playwright's bundled Node.js driver on Debian slim.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends passwd util-linux ca-certificates \
+    && apt-get install -y --no-install-recommends passwd util-linux ca-certificates libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./
