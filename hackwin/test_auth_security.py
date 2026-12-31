@@ -1,3 +1,4 @@
+import secrets
 import unittest
 
 from auth_security import (
@@ -10,7 +11,7 @@ from auth_security import (
 
 class AuthSecurityTests(unittest.TestCase):
     def test_scrypt_hash_verifies_and_is_salted(self):
-        password = "-".join(("unique", "test", "password", "with", "strong", "entropy"))
+        password = secrets.token_urlsafe(32)
         first = hash_password(password)
         second = hash_password(password)
         self.assertNotEqual(first, second)
