@@ -29,7 +29,7 @@ class Brain:
 
     def ip_banned(self, ip):
         with self.lock:
-            row = self.db.execute("SELECT 1 FROM permanent_ip_bans WHERE ip=?", (ip,)).fetchone()
+            row = self.db.execute("SELECT 1 FROM permanent_ip_bans WHERE ip=? AND banned_at>0", (ip,)).fetchone()
         return row is not None
 
     def record_login_failure(self, ip):
