@@ -263,7 +263,7 @@ class Handler(BaseHTTPRequestHandler):
             self.log_date_time_string(),
         )
 
-    def send_json(self, code, obj, cookie=None, clear=False):
+    def send_json(self, code, obj, cookie=None, clear=False, retry_after=None):
         body = json.dumps(obj, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -274,6 +274,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Strict-Transport-Security", "max-age=31536000")
+        if retry_after is not None:
+            self.send_header("Retry-After", str(retry_after))
         self.send_header(
             "Content-Security-Policy",
             "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -489,8 +491,7 @@ class Handler(BaseHTTPRequestHandler):
             token = data.get("turnstile_token")
             ip = client_ip(self)
             if not login_rate_limiter.allow(ip):
-                self.send_header("Retry-After", "60")
-                return self.send_json(429, {"error": "Too many login requests. Wait before trying again."})
+                return self.send_json(429, {"error": "Too many login requests. Wait before trying again."}, retry_after=60)
             if data.get("website") or not isinstance(data.get("elapsed_ms"), int) or data["elapsed_ms"] < 1200:
                 return self.send_json(403, {"error": "Automated login rejected"})
             if not isinstance(token, str) or not token or len(token) > 2048 or not verify_turnstile(token, ip):
