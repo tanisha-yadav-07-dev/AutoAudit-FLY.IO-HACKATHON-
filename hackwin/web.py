@@ -18,7 +18,6 @@ from urllib.parse import urlparse
 import agents
 import llm
 import orchestrator as orchestration
-import sprites_runtime
 import vault
 from auth_security import LoginRateLimiter, verify_shared_password
 from brain import Brain
