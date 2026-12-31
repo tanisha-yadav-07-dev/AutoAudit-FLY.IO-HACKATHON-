@@ -1,56 +1,11 @@
-"""Encrypted central key store. Master key is supplied only via VAULT_KEY."""
+"""Single encrypted model-key vault. No third-party service credentials are supported."""
 
-import base64
-import binascii
 import json
 import os
 import re
 from pathlib import Path
 
 from cryptography.fernet import Fernet
-
-CATALOG = {
-    "anthropic": (
-        "https://api.anthropic.com",
-        "x-api-key",
-        "",
-        "AI + web search",
-        "spends API credit",
-        "console.anthropic.com; use a spend limit",
-    ),
-    "openai": (
-        "https://api.openai.com",
-        "authorization",
-        "Bearer ",
-        "AI + web search",
-        "spends API credit",
-        "platform.openai.com; use a project key and budget",
-    ),
-    "resend": (
-        "https://api.resend.com",
-        "authorization",
-        "Bearer ",
-        "email",
-        "sends email as you",
-        "resend.com; choose sending-only access",
-    ),
-    "stripe": (
-        "https://api.stripe.com",
-        "authorization",
-        "Bearer ",
-        "payments",
-        "test payments only here",
-        "dashboard.stripe.com; use test mode",
-    ),
-    "supabase": (
-        None,
-        "apikey",
-        "",
-        "database",
-        "publishable/anon access; database RLS remains mandatory",
-        "project settings; use a publishable key or legacy anon key, never service_role",
-    ),
-}
 
 
 def path():
@@ -60,112 +15,92 @@ def path():
 def _fernet():
     key = os.environ.get("VAULT_KEY", "")
     if not key:
-        raise RuntimeError("VAULT_KEY is not configured")
+        raise RuntimeError("Server-side encryption is not configured")
     try:
         return Fernet(key.encode())
     except Exception as exc:
-        raise RuntimeError("VAULT_KEY is invalid") from exc
+        raise RuntimeError("Server-side encryption is invalid") from exc
 
 
-def host_allowed(name, host):
-    if name not in CATALOG or not isinstance(host, str):
-        return False
-    fixed = CATALOG[name][0]
-    if fixed is not None:
-        return host == fixed
-    if name != "supabase":
-        return False
-    from urllib.parse import urlsplit
+def detect_provider(key):
+    if not isinstance(key, str) or not 20 <= len(key) <= 4096:
+        raise ValueError("Enter a valid model API key")
+    if key.startswith("sk-ant-"):
+        return "anthropic"
+    if key.startswith("AIza"):
+        return "gemini"
+    if key.startswith("sk-"):
+        return "openai"
+    raise ValueError("This key format is not supported. Use an OpenAI, Anthropic, or Gemini API key.")
 
+
+def _read():
+    target = path()
+    if not target.exists():
+        return None
+    if target.is_symlink():
+        raise RuntimeError("Encrypted key file must not be a symlink")
     try:
-        parsed = urlsplit(host)
-        return (
-            parsed.scheme == "https"
-            and parsed.hostname is not None
-            and re.fullmatch(r"[a-z0-9]{20}\.supabase\.co", parsed.hostname) is not None
-            and parsed.port is None
-            and parsed.username is None
-            and parsed.password is None
-            and parsed.path in ("", "/")
-            and not parsed.query
-            and not parsed.fragment
-        )
-    except ValueError:
-        return False
-
-
-def _valid_supabase_key(key):
-    if key.startswith("sb_publishable_") and len(key) >= 24:
-        return True
-    parts = key.split(".")
-    if len(parts) != 3:
-        return False
-    try:
-        payload = parts[1] + "=" * (-len(parts[1]) % 4)
-        claims = json.loads(base64.urlsafe_b64decode(payload))
-        return isinstance(claims, dict) and claims.get("role") == "anon"
-    except (ValueError, TypeError, binascii.Error):
-        return False
-
-
-def load():
-    p = path()
-    if not p.exists():
-        return {}
-    if p.is_symlink():
-        raise RuntimeError("Vault path must not be a symlink")
-    try:
-        raw = _fernet().decrypt(p.read_bytes())
+        raw = _fernet().decrypt(target.read_bytes())
         data = json.loads(raw)
         if not isinstance(data, dict):
-            raise TypeError("invalid vault")
-        for name, record in data.items():
-            if (
-                name not in CATALOG
-                or not isinstance(record, dict)
-                or not isinstance(record.get("key"), str)
-                or not host_allowed(name, record.get("host"))
-            ):
-                raise ValueError("invalid provider record")
-        return data
+            raise TypeError("invalid key record")
+        # New format contains exactly one model credential. Legacy third-party
+        # provider records are intentionally ignored and removed on next save.
+        if data.get("kind") == "model-key":
+            provider, key, model = data.get("provider"), data.get("key"), data.get("model")
+            if provider not in ("openai", "anthropic", "gemini") or not isinstance(key, str) or not isinstance(model, str):
+                raise ValueError("invalid model key record")
+            if detect_provider(key) != provider:
+                raise ValueError("model key provider mismatch")
+            return {"provider": provider, "key": key, "model": model}
+        return None
     except Exception as exc:
-        raise RuntimeError("Vault could not be decrypted or parsed") from exc
+        raise RuntimeError("Encrypted model key could not be read") from exc
 
 
-def connect(name, key, host=None):
-    if name not in CATALOG:
-        raise ValueError("Provider is not supported")
-    base = CATALOG[name][0]
-    if not key or not isinstance(key, str) or len(key) > 4096:
-        raise ValueError("A valid provider key is required")
-    if name == "stripe" and not key.startswith(("sk_test_", "rk_test_")):
-        raise ValueError("Only Stripe test keys are accepted")
-    if name == "supabase":
-        if not host_allowed(name, host):
-            raise ValueError(
-                "Use the exact HTTPS project URL: https://PROJECTREF.supabase.co"
-            )
-        if not _valid_supabase_key(key):
-            raise ValueError(
-                "Only a Supabase publishable key or legacy anon JWT is accepted"
-            )
-        base = host.rstrip("/")
-    data = {**load(), name: {"key": key, "host": base}}
-    token = _fernet().encrypt(json.dumps(data, separators=(",", ":")).encode())
+def load_model_key():
+    return _read()
+
+
+def save_model_key(provider, key, model):
+    if provider not in ("openai", "anthropic", "gemini") or detect_provider(key) != provider:
+        raise ValueError("Model key provider mismatch")
+    if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9._-]{2,100}", model):
+        raise ValueError("Invalid model selection")
+    payload = {"kind": "model-key", "provider": provider, "key": key, "model": model}
+    encrypted = _fernet().encrypt(json.dumps(payload, separators=(",", ":")).encode())
     target = path()
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if target.parent.is_symlink():
+        raise RuntimeError("Encrypted key directory must not be a symlink")
     os.chmod(target.parent, 0o700)
     tmp = target.with_name(target.name + ".tmp-" + str(os.getpid()))
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(token)
-            f.flush()
-            os.fsync(f.fileno())
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(encrypted)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp, target)
         os.chmod(target, 0o600)
+        directory_fd = os.open(target.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
     finally:
         try:
             tmp.unlink()
         except FileNotFoundError:
             pass
+
+
+def clear_model_key():
+    target = path()
+    if target.is_symlink():
+        raise RuntimeError("Encrypted key file must not be a symlink")
+    try:
+        target.unlink()
+    except FileNotFoundError:
+        pass
