@@ -3,11 +3,11 @@
 Runs only with a configured user-owned LLM provider. It never registers or
 submits; it only adds validated discovery candidates to the shared brain.
 """
+import agents
 import os
+import sqlite3
 import threading
 import time
-
-import agents
 import vault
 
 
@@ -94,7 +94,7 @@ class DiscoveryScheduler:
             self.brain.put("_system", "discovery_status", status)
             self.brain.put("_system", "discovery_next_at", completed + self.interval)
             return new_ids
-        except (Exception, SystemExit) as exc:
+        except (KeyError, OSError, RuntimeError, SystemExit, TypeError, ValueError, sqlite3.Error) as exc:
             completed = time.time()
             status = {
                 "state": "waiting_for_provider" if isinstance(exc, RuntimeError) and str(exc) == "No connected LLM provider" else "error",
