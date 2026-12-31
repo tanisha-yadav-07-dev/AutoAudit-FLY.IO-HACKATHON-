@@ -6,10 +6,9 @@ import time
 import unittest
 from unittest.mock import patch
 
+import google_auth
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
-
-import google_auth
 
 
 def b64(value):
