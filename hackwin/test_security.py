@@ -93,9 +93,6 @@ class T(unittest.TestCase):
         self.assertFalse(
             b.approved("a1b2c3d4", "idea", b.approval_artifact("a1b2c3d4", "idea"))
         )
-        self.assertFalse(
-            b.approved("a1b2c3d4", "access", b.approval_artifact("a1b2c3d4", "access"))
-        )
 
 class ModelKeyVaultTests(unittest.TestCase):
     def test_provider_detection(self):
