@@ -1,7 +1,5 @@
 """Focused tests for owner-only Google OIDC session validation."""
 import base64
-import hashlib
-import hmac
 import json
 import os
 import time
@@ -10,6 +8,7 @@ from unittest.mock import patch
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
 import google_auth
 
 
