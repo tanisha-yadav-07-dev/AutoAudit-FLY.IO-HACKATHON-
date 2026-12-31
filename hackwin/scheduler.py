@@ -3,11 +3,12 @@
 Runs only with a configured user-owned LLM provider. It never registers or
 submits; it only adds validated discovery candidates to the shared brain.
 """
-import agents
 import os
 import sqlite3
 import threading
 import time
+
+import agents
 import vault
 
 
