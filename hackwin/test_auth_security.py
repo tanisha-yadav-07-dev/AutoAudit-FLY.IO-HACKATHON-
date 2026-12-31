@@ -1,0 +1,34 @@
+import unittest
+
+from auth_security import LoginRateLimiter, hash_password, verify_password
+
+
+class AuthSecurityTests(unittest.TestCase):
+    def test_scrypt_hash_verifies_and_is_salted(self):
+        password = "a-unique-admin-password-with-strong-entropy"
+        first = hash_password(password)
+        second = hash_password(password)
+        self.assertNotEqual(first, second)
+        self.assertTrue(verify_password(password, first))
+        self.assertFalse(verify_password("wrong-password-value", first))
+
+    def test_password_hash_rejects_short_password(self):
+        with self.assertRaises(ValueError):
+            hash_password("too-short")
+
+    def test_malformed_or_unsupported_hash_fails_closed(self):
+        for encoded in ("", "plain-text-password", "scrypt$999999999$8$1$00$00"):
+            self.assertFalse(verify_password("a-long-enough-password", encoded))
+
+    def test_login_rate_limiter_sliding_window(self):
+        limiter = LoginRateLimiter(max_attempts=2, window_seconds=60)
+        self.assertTrue(limiter.allow("203.0.113.1", now=100))
+        self.assertTrue(limiter.allow("203.0.113.1", now=101))
+        self.assertFalse(limiter.allow("203.0.113.1", now=102))
+        self.assertTrue(limiter.allow("203.0.113.1", now=161))
+
+    def test_login_rate_limiter_isolates_keys(self):
+        limiter = LoginRateLimiter(max_attempts=1, window_seconds=60)
+        self.assertTrue(limiter.allow("203.0.113.1", now=100))
+        self.assertFalse(limiter.allow("203.0.113.1", now=101))
+        self.assertTrue(limiter.allow("203.0.113.2", now=101))
