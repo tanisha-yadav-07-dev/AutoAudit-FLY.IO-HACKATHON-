@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import socket
+import sqlite3
 import stat
 import threading
 import time
@@ -44,7 +45,6 @@ if not CONFIGURED:
 
 brain = Brain(os.environ.get("BRAIN_PATH", "brain.db"))
 sessions = {}  # Ephemeral per-process rate counters; not the authentication authority.
-revoked_sessions = set()
 lock = threading.RLock()
 preview_lock = threading.RLock()
 gateway_servers = {}
@@ -105,9 +105,12 @@ def valid_session(handler):
     sid = claims.get("sid")
     if not isinstance(sid, str) or len(sid) < 24:
         return None
-    with lock:
-        if sid in revoked_sessions:
+    try:
+        if not brain.auth_session_active(sid, claims.get("sub", "")):
             return None
+    except sqlite3.Error:
+        return None
+    with lock:
         item = sessions.get(sid)
         if item is None:
             item = {
@@ -342,8 +345,12 @@ class Handler(BaseHTTPRequestHandler):
                 if params.get("error") or not state_cookie:
                     raise google_auth.AuthError("OAuth callback rejected")
                 token, _csrf = google_auth.complete_login(code, state, state_cookie)
+                claims = google_auth.read_session(token)
+                if not claims:
+                    raise google_auth.AuthError("Session creation failed")
+                brain.create_auth_session(claims["sid"], claims["sub"], claims["exp"])
                 return self.send_redirect("/", session_cookie=token, clear_oauth=True)
-            except google_auth.AuthError:
+            except (google_auth.AuthError, sqlite3.Error, ValueError):
                 return self.send_redirect("/?auth=failed", clear_oauth=True, clear_session=True)
         if path == "/auth/status":
             s = valid_session(self) if CONFIGURED else None
@@ -486,11 +493,13 @@ class Handler(BaseHTTPRequestHandler):
                 },
             )
         if path == "/auth/logout":
+            sid = s.get("sid")
+            try:
+                brain.revoke_auth_session(sid)
+            except sqlite3.Error:
+                return self.send_json(503, {"error": "Session revocation could not be confirmed"}, clear=True)
             with lock:
-                sid = s.get("sid")
-                if sid:
-                    revoked_sessions.add(sid)
-                    sessions.pop(sid, None)
+                sessions.pop(sid, None)
             stop_all_previews()
             return self.send_json(200, {"ok": True}, clear=True)
         hid = data.get("hid")
