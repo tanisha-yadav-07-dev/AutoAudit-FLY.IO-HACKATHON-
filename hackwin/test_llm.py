@@ -53,9 +53,11 @@ class GeminiProviderTests(unittest.TestCase):
         post.assert_not_called()
 
     def test_incomplete_gemini_response_is_rejected(self):
-        with patch("llm.post", return_value={"candidates": []}):
-            with self.assertRaises(RuntimeError):
-                llm.ask("Return JSON.", {"task": "test"})
+        with (
+            patch("llm.post", return_value={"candidates": []}),
+            self.assertRaises(RuntimeError),
+        ):
+            llm.ask("Return JSON.", {"task": "test"})
 
 
 if __name__ == "__main__":
