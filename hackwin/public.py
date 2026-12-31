@@ -5,7 +5,6 @@ Those capabilities must be restored behind per-user authentication and authoriza
 """
 import os
 import secrets
-import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -34,7 +33,7 @@ footer{border-top:1px solid var(--line);padding:28px clamp(22px,5vw,76px);displa
 .drawer{position:fixed;inset:0;z-index:30;display:none}.drawer.open{display:block}.scrim{position:absolute;inset:0;background:#10130f88}.drawer-panel{position:absolute;left:0;top:0;bottom:0;width:min(360px,88vw);background:var(--panel);padding:30px;border-right:1px solid var(--line);transform:translateX(-100%);transition:transform .25s}.drawer.open .drawer-panel{transform:translateX(0)}.drawer-close{float:right}.drawer-title{font-family:var(--serif);font-size:30px;margin:55px 0 25px}.drawer-link{display:block;color:var(--ink);text-decoration:none;border-top:1px solid var(--line);padding:17px 0;font-size:14px}
 @media(max-width:850px){.hero{grid-template-columns:1fr;padding-top:130px;gap:45px}.puzzle-wrap{max-width:560px;width:100%;margin:auto}.hero-meta{margin-top:35px}.after{grid-template-columns:1fr}.agents-scroll{height:auto}.agents-sticky{position:relative;height:auto;overflow:visible}.agents-top{align-items:flex-start;flex-direction:column}.track-viewport{overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:30px}.track{transform:none!important}.agent-card{scroll-snap-align:start;width:min(82vw,340px);height:390px}.progress-line{display:none}}
 @media(max-width:520px){.topbar{height:66px;padding:0 16px}.top-note{display:none}.hero{padding:112px 20px 55px}.hero h1{font-size:55px}.hero-meta{gap:15px}.hero-meta b{font-size:16px}.puzzle-wrap{padding:16px}.letter{font-size:16px}.section-intro{padding:70px 20px 30px}.agents-top{padding:26px 20px 18px}.track-viewport{padding-left:20px;padding-right:20px}.agent-card{min-height:350px}.after{padding:70px 20px}.principles{grid-template-columns:1fr 1fr}footer{padding:24px 20px;gap:15px;flex-direction:column}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.drawer-panel{transition:none}.letter{transition:none}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.drawer-panel{transition:none}.letter{transition:none}.track-viewport{overflow-x:auto;scroll-snap-type:x mandatory}.agent-card{scroll-snap-align:start}}
 </style>
 </head>
 <body>
