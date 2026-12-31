@@ -486,6 +486,7 @@ class Handler(BaseHTTPRequestHandler):
                     "model_name": model.get("model") if model else None,
                     "discovery_last_run": brain.get("_system", "discovery_last_run"),
                     "discovery_next_at": brain.get("_system", "discovery_next_at", 0),
+                    "discovery_profile": brain.get("_system", "discovery_profile", agents.PROFILE),
                     "discovery_events": brain.agent_events("__system__", 12),
                 },
             )
@@ -565,6 +566,31 @@ class Handler(BaseHTTPRequestHandler):
                     with lock:
                         sessions.pop(cookie_value, None)
             return self.send_json(200, {"ok": True}, clear=True)
+        if path == "/api/discovery-profile":
+            profile = {
+                "country": data.get("country"),
+                "age_band": data.get("age_band"),
+                "student_status": data.get("student_status"),
+                "participation": data.get("participation"),
+                "fee_limit": data.get("fee_limit"),
+                "interests": data.get("interests"),
+            }
+            if (
+                not isinstance(profile["country"], str)
+                or not 2 <= len(profile["country"].strip()) <= 80
+                or profile["age_band"] not in ("under18", "18plus", "unknown")
+                or profile["student_status"] not in ("school", "college", "non_student", "unknown")
+                or profile["participation"] not in ("online", "in_person", "both", "online_or_india")
+                or profile["fee_limit"] not in ("free_only", "any")
+                or not isinstance(profile["interests"], list)
+                or not 1 <= len(profile["interests"]) <= 8
+                or any(not isinstance(x, str) or not x.strip() or len(x) > 60 for x in profile["interests"])
+            ):
+                return self.send_json(400, {"error": "Invalid Discovery criteria"})
+            profile["country"] = agents.clean(profile["country"].strip(), 80)
+            profile["interests"] = [agents.clean(x.strip(), 60) for x in profile["interests"]]
+            brain.put("_system", "discovery_profile", profile)
+            return self.send_json(200, {"message": "Discovery criteria saved. The next search will use these settings."})
         if path == "/api/model-key":
             now = time.time()
             if now - s.get("model_key_window", 0) >= 3600:
