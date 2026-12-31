@@ -180,9 +180,6 @@ class Brain:
         idea = self.get(hid, "idea")
         if gate == "idea":
             return {"info": info, "idea": idea}
-        needs = self.get(hid, "needs")
-        if gate == "access":
-            return {"info": info, "idea": idea, "needs": needs}
         raise ValueError("Unsupported approval gate")
 
     def approve(self, hid, gate, artifact):
