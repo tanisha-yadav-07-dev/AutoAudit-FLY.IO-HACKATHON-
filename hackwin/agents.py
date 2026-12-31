@@ -218,7 +218,8 @@ def build(brain, hid, folder):
         "parameterised SQL, output escaping, CSP and security headers, HttpOnly Secure SameSite cookies, "
         "rate limits, idempotent POSTs, safe errors, DB transaction rollback, no secrets in code. "
         "Responsive accessible UI; buttons disable while processing. Include tests and README. Max 12 files. "
-        "Call APIs only server-side via GATEWAY_URL and x-grant from GATEWAY_TOKEN; never expose that token to browser. "
+        "Do not add external API integrations, provider SDKs, API keys, OAuth flows, or outbound service calls to the generated project. "
+        "Implement a self-contained MVP with local data and mocked external behaviour where needed. "
         "Mock APIs in tests. Listen on 127.0.0.1; write data only under /tmp."
     )
     Path(folder).mkdir(parents=True, exist_ok=True)
