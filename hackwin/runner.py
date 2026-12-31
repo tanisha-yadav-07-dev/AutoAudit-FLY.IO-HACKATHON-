@@ -59,11 +59,9 @@ def status(hid):
     return "stopped"
 
 
-def start_process(hid, token):
+def start_process(hid):
     if not re.fullmatch(r"[0-9a-f]{8}", str(hid)):
         raise ValueError("Invalid project id")
-    if not isinstance(token, str) or not 32 <= len(token) <= 128:
-        raise ValueError("Invalid short-lived grant")
     if status(hid) == "running":
         raise ValueError("Test run is already running")
     requested_folder = WORKSPACE / hid
@@ -98,8 +96,6 @@ def start_process(hid, token):
         "PATH=" + os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME=/tmp",
         "PORT=3000",
-        "GATEWAY_URL=http://127.0.0.1:8787",
-        "GATEWAY_TOKEN=" + token,
         tools["python"],
         "app.py",
     ]
@@ -149,7 +145,7 @@ def dispatch(data):
         stop_process(hid)
         return {"status": "stopped"}
     if action == "start":
-        return {"status": "running", "pid": start_process(hid, data.get("token"))}
+        return {"status": "running", "pid": start_process(hid)}
     raise ValueError("Unsupported supervisor action")
 
 
