@@ -171,7 +171,7 @@ def _jwks():
                     n = int.from_bytes(_b64d(item["n"]), "big")
                     e = int.from_bytes(_b64d(item["e"]), "big")
                     keys[item["kid"]] = rsa.RSAPublicNumbers(e, n).public_key()
-                except Exception:
+                except (AuthError, KeyError, TypeError, ValueError):
                     continue
         if not keys:
             raise AuthError("Identity provider keys unavailable")
