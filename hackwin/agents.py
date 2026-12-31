@@ -6,6 +6,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import llm
 import vault
@@ -21,7 +22,8 @@ PROFILE = {
 
 
 def discover(brain):
-    today = dt.date.today().isoformat()
+    today_date = dt.datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    today = today_date.isoformat()
     res = llm.ask(
         "Search for open hackathons this student can enter. Read official rules. "
         '{"items":[{"name":"...","url":"https://...","rules_url":"https://...","deadline":"YYYY-MM-DD","eligible":"yes|no|unknown","age_rule":"...","needs_guardian":true,"fee":"..."}]}. '
@@ -43,7 +45,7 @@ def discover(brain):
             if not isinstance(name, str) or not name.strip() or len(name) > 180:
                 continue
             if (
-                deadline < dt.date.today()
+                deadline < today_date
                 or not url
                 or eligible not in ("yes", "unknown")
             ):
