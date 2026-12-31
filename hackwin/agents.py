@@ -14,9 +14,11 @@ from guard import assert_no_secrets, clean, safe_path, safe_url
 
 PROFILE = {
     "country": "India",
-    "participation": "online or India-based",
+    "participation": "online_or_india",
+    "age_band": "unknown",
+    "student_status": "unknown",
+    "fee_limit": "free_only",
     "interests": ["UI/UX", "AI agents", "automation", "full stack"],
-    "eligibility": "Do not assume age or student status. Treat both as unknown until the user configures them.",
 }
 
 
