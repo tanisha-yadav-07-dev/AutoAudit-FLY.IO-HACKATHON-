@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 import agents
 import broker
 import google_auth
+import scheduler
 import sprites_runtime
 import vault
 from brain import Brain
@@ -44,6 +45,7 @@ if not CONFIGURED:
     )
 
 brain = Brain(os.environ.get("BRAIN_PATH", "brain.db"))
+discovery_scheduler = None
 sessions = {}  # Ephemeral per-process rate counters; not the authentication authority.
 lock = threading.RLock()
 preview_lock = threading.RLock()
@@ -415,6 +417,9 @@ class Handler(BaseHTTPRequestHandler):
                     "providers": [
                         {"name": n, "connected": n in connected} for n in vault.CATALOG
                     ],
+                    "discovery": discovery_scheduler.status()
+                    if discovery_scheduler
+                    else brain.get("_system", "discovery_status", {"state": "not_started"}),
                 },
             )
         if path.startswith("/api/project/"):
@@ -615,7 +620,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(
                         429, {"error": "AI action budget reached for this hour"}
                     )
-                new = agents.discover(brain)
+                new = (
+                    discovery_scheduler.run_now()
+                    if discovery_scheduler
+                    else agents.discover(brain)
+                )
                 return self.send_json(
                     200,
                     {"message": "Discovery complete. New records: " + ", ".join(new)},
@@ -891,9 +900,16 @@ class LimitedWebServer(ThreadingHTTPServer):
 
 
 def serve():
+    global discovery_scheduler
     server = LimitedWebServer((HOST, PORT), Handler)
+    discovery_scheduler = scheduler.DiscoveryScheduler(brain)
+    discovery_scheduler.start()
     print(f"Hackathon Win console listening on port {PORT}", flush=True)
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    finally:
+        discovery_scheduler.stop()
+        server.server_close()
 
 
 if __name__ == "__main__":
