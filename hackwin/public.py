@@ -8,7 +8,7 @@ import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-HOST = os.environ.get("HW_BIND", "0.0.0.0")
+HOST = os.environ.get("HW_BIND", "0.0.0.0")  # nosec B104: Fly Proxy requires binding the service inside the container.
 PORT = int(os.environ.get("PORT", "8080"))
 
 PAGE = r"""<!doctype html>
