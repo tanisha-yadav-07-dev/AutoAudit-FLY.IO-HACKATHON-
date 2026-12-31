@@ -1,6 +1,6 @@
+# Tester image receives only its fixed QA service and test helpers.
 *
-!*.py
-test_security.py
-runner_integration_test.py
-!requirements.txt
-!start.sh
+!Dockerfile.tester
+!qa.py
+!clicker.py
+!sprite_tester_service.py

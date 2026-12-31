@@ -41,5 +41,10 @@ jobs:
       - name: Build production Fly dashboard image
         working-directory: .
         run: docker build --pull --tag hackwin-ci:latest .
+      - name: Verify public image is minimal and non-root
+        working-directory: .
+        run: |
+          test "$(docker image inspect --format '{{.Config.User}}' hackwin-ci:latest)" = "10001:10001"
+          docker run --rm --entrypoint python hackwin-ci:latest -c "from pathlib import Path; files=sorted(p.name for p in Path('/app').iterdir()); assert files == ['public.py'], files"
       - name: Build isolated Playwright Tester image
         run: docker build --pull --file Dockerfile.tester --tag hackwin-tester-ci:latest .
