@@ -45,7 +45,8 @@ if not CONFIGURED:
     # a clear setup page instead of a proxy 502. Authentication stays disabled.
     print(
         "SECURITY CONFIGURATION REQUIRED: set HW_ADMIN_PASSWORD, HW_SESSION_KEY, "
-        "and HW_ALLOWED_HOSTS in Fly secrets. Authenticated routes remain disabled.",
+        "HW_ALLOWED_HOSTS, HW_TURNSTILE_SITE_KEY, HW_TURNSTILE_SECRET_KEY, and VAULT_KEY "
+        "in Fly secrets. Authenticated routes remain disabled.",
         flush=True,
     )
 
