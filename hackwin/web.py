@@ -21,10 +21,11 @@ import broker
 import sprites_runtime
 import vault
 from brain import Brain
+from auth_security import LoginRateLimiter, verify_password
 
 HOST = os.environ.get("HW_BIND", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8080"))
-PASSWORD = os.environ.get("HW_ADMIN_PASSWORD", "")
+PASSWORD_HASH = os.environ.get("HW_ADMIN_PASSWORD_HASH", "")
 SESSION_KEY = os.environ.get("HW_SESSION_KEY", "")
 TURNSTILE_SITE_KEY = os.environ.get("HW_TURNSTILE_SITE_KEY", "")
 TURNSTILE_SECRET_KEY = os.environ.get("HW_TURNSTILE_SECRET_KEY", "")
@@ -34,7 +35,7 @@ ALLOWED_HOSTS = {
     for x in os.environ.get("HW_ALLOWED_HOSTS", "").split(",")
     if x.strip()
 }
-CONFIGURED = (len(PASSWORD) >= 16 and len(SESSION_KEY) >= 32 and len(TURNSTILE_SITE_KEY) >= 10 and len(TURNSTILE_SECRET_KEY) >= 20 and len(VAULT_KEY) >= 40 and bool(ALLOWED_HOSTS))
+CONFIGURED = (bool(PASSWORD_HASH) and len(SESSION_KEY) >= 32 and len(TURNSTILE_SITE_KEY) >= 10 and len(TURNSTILE_SECRET_KEY) >= 20 and len(VAULT_KEY) >= 40 and bool(ALLOWED_HOSTS))
 if CONFIGURED:
     try:
         vault._fernet()
@@ -44,7 +45,7 @@ if not CONFIGURED:
     # Keep the HTTP service alive so Fly health checks and the browser receive
     # a clear setup page instead of a proxy 502. Authentication stays disabled.
     print(
-        "SECURITY CONFIGURATION REQUIRED: set HW_ADMIN_PASSWORD, HW_SESSION_KEY, "
+        "SECURITY CONFIGURATION REQUIRED: set HW_ADMIN_PASSWORD_HASH, HW_SESSION_KEY, "
         "HW_ALLOWED_HOSTS, HW_TURNSTILE_SITE_KEY, HW_TURNSTILE_SECRET_KEY, and VAULT_KEY "
         "in Fly secrets. Authenticated routes remain disabled.",
         flush=True,
@@ -52,6 +53,7 @@ if not CONFIGURED:
 
 brain = Brain(os.environ.get("BRAIN_PATH", "brain.db"))
 sessions, failures = {}, {}
+login_rate_limiter = LoginRateLimiter(max_attempts=10, window_seconds=60)
 lock = threading.RLock()
 preview_lock = threading.RLock()
 gateway_servers = {}
@@ -315,7 +317,7 @@ class Handler(BaseHTTPRequestHandler):
                 b"code{color:#9bdcff}</style></head><body><main><h1>Workspace setup required</h1>"
                 b"<p>The web service is running, but secure sign-in is unavailable until the owner "
                 b"configures the required Fly.io secrets.</p><ul>"
-                b"<li><code>HW_ADMIN_PASSWORD</code> (at least 16 characters)</li>"
+                b"<li><code>HW_ADMIN_PASSWORD_HASH</code> (scrypt hash; generate locally with hash_admin_password.py)</li>"
                 b"<li><code>HW_SESSION_KEY</code> (at least 32 characters; server-only signing key)</li>"
                 b"<li><code>HW_ALLOWED_HOSTS</code> (must include <code>hack-win.fly.dev</code>)</li>"
                 b"<li><code>HW_TURNSTILE_SITE_KEY</code> (public site key)</li>"
@@ -485,11 +487,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"error": "Invalid request"})
         if path == "/auth/login":
             token = data.get("turnstile_token")
+            ip = client_ip(self)
+            if not login_rate_limiter.allow(ip):
+                self.send_header("Retry-After", "60")
+                return self.send_json(429, {"error": "Too many login requests. Wait before trying again."})
             if data.get("website") or not isinstance(data.get("elapsed_ms"), int) or data["elapsed_ms"] < 1200:
                 return self.send_json(403, {"error": "Automated login rejected"})
-            if not isinstance(token, str) or not token or len(token) > 2048 or not verify_turnstile(token, self.headers.get("Fly-Client-IP", "")):
+            if not isinstance(token, str) or not token or len(token) > 2048 or not verify_turnstile(token, ip):
                 return self.send_json(403, {"error": "Cloudflare verification failed. Please try again."})
-            ip = client_ip(self)
             now = time.time()
             with lock:
                 if len(failures) > 2048:
@@ -497,9 +502,7 @@ class Handler(BaseHTTPRequestHandler):
                         failures.pop(old_ip, None)
                 if brain.ip_banned(ip):
                     return self.send_json(403, {"error": "This IP address is permanently blocked after repeated authentication failures."})
-                if not hmac.compare_digest(
-                    str(data.get("password", "")).encode(), PASSWORD.encode()
-                ):
+                if not verify_password(data.get("password"), PASSWORD_HASH):
                     attempts, banned = brain.record_login_failure(ip)
                     if banned:
                         return self.send_json(403, {"error": "Five failed authentication attempts. This IP address is permanently blocked."})
