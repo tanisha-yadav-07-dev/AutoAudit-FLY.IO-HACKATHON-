@@ -40,7 +40,7 @@ Python 3.11+ is recommended.
 Set local-only secrets in your shell (never commit them):
 
     export VAULT_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
-    export HW_ADMIN_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+    export FLY_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
     export HW_SESSION_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
     export HW_ALLOWED_HOSTS="127.0.0.1,localhost"
     export PORT=8080
@@ -81,9 +81,9 @@ Sprites are usage-billed. The intended steady state is one durable template plus
 
 The correct deployment config for the existing app is the repository-root fly.toml (hack-win, region iad) and root Dockerfile. Do not deploy using the nested hackwin/fly.toml (it points at a different region). The GitHub deployment workflow deploys on pushes to main only when the repository secret FLY_API_TOKEN exists.
 
-The current Fly app was inspected before this change: it is suspended, its Machine is stopped, it has no configured app secrets, and it has no attached volume. Therefore a GitHub push alone cannot make the authenticated app fully operational. Without HW_ADMIN_PASSWORD, HW_SESSION_KEY and HW_ALLOWED_HOSTS, the app intentionally serves only its locked setup page. Without a mounted persistent volume, SQLite state, encrypted vault data and screenshot evidence are not durable across Machine replacement. A Fly volume has a charge; it has not been created without your approval. Do not treat a successful image deploy as proof that the product is ready.
+The current Fly app was inspected before this change: it is suspended, its Machine is stopped, it has no configured app secrets, and it has no attached volume. Therefore a GitHub push alone cannot make the authenticated app fully operational. Without FLY_PASSWORD, HW_SESSION_KEY and HW_ALLOWED_HOSTS, the app intentionally serves only its locked setup page. Without a mounted persistent volume, SQLite state, encrypted vault data and screenshot evidence are not durable across Machine replacement. A Fly volume has a charge; it has not been created without your approval. Do not treat a successful image deploy as proof that the product is ready.
 
-Required Fly app secrets include HW_ADMIN_PASSWORD, HW_SESSION_KEY, HW_ALLOWED_HOSTS=hack-win.fly.dev, VAULT_KEY, SPRITES_API_TOKEN and SPRITES_WORKER_SHARED_TOKEN. The dashboard should also have SPRITES_TESTER_TEMPLATE, SPRITES_TESTER_CHECKPOINT and SPRITES_BUILDER_SPRITE configured as server-side environment values. VAULT_KEY must be backed up securely; losing it makes the encrypted provider vault unrecoverable.
+Required Fly app secrets include `FLY_PASSWORD` (at least 24 characters; used only for browser application access), `HW_SESSION_KEY`, `HW_ALLOWED_HOSTS=hack-win.fly.dev`, `HW_TURNSTILE_SITE_KEY`, `HW_TURNSTILE_SECRET_KEY`, `VAULT_KEY`, `SPRITES_API_TOKEN` and `SPRITES_WORKER_SHARED_TOKEN`. `FLY_PASSWORD` is stored as a Fly secret and compared in constant time; it is never returned to the browser or logged. The dashboard should also have SPRITES_TESTER_TEMPLATE, SPRITES_TESTER_CHECKPOINT and SPRITES_BUILDER_SPRITE configured as server-side environment values. VAULT_KEY must be backed up securely; losing it makes the encrypted provider vault unrecoverable.
 
 ## Security limitations and verification
 
