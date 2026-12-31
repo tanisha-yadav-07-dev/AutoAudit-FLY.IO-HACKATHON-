@@ -1,8 +1,7 @@
 """Playwright UI checks against a disposable localhost-only generated project."""
 
-from urllib.parse import urlsplit
-
 from playwright.sync_api import Error, sync_playwright
+from urllib.parse import urlsplit
 
 
 VIEWPORTS = ((375, 812, "mobile"), (768, 1024, "tablet"), (1440, 900, "desktop"))
