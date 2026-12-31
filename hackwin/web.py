@@ -565,12 +565,16 @@ class Handler(BaseHTTPRequestHandler):
                         sessions.pop(cookie_value, None)
             return self.send_json(200, {"ok": True}, clear=True)
         if path == "/api/model-key":
-            if s.get("model_key_window", 0) + 3600 <= time.time():
-                s["model_key_window"], s["model_key_count"] = time.time(), 0
+            now = time.time()
+            if now - s.get("model_key_window", 0) >= 3600:
+                s["model_key_window"], s["model_key_count"] = now, 0
             if s.get("model_key_count", 0) >= 5:
+                data["api_key"] = None
                 return self.send_json(429, {"error": "Model-key setup limit reached. Try again later."}, retry_after=3600)
+            s["model_key_count"] = s.get("model_key_count", 0) + 1
             candidate = data.get("api_key")
             if not isinstance(candidate, str) or not 20 <= len(candidate) <= 4096:
+                data["api_key"] = None
                 return self.send_json(400, {"error": "Enter a valid model API key."})
             try:
                 configured = llm.configure_key(candidate)
@@ -578,7 +582,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(400, {"error": "The key was not accepted or no supported model is available. Check the provider key and permissions."})
             finally:
                 candidate = None
-            s["model_key_count"] = s.get("model_key_count", 0) + 1
+                data["api_key"] = None
             return self.send_json(200, {"message": "AI model key verified and encrypted on the server.", "provider": configured["provider"], "model": configured["model"]})
         if path == "/api/model-key/remove":
             vault.clear_model_key()
