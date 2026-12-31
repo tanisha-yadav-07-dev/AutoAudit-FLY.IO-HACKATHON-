@@ -19,9 +19,9 @@ The current runtime starts only `public.py`. It serves `/` and `/healthz`; other
 
 ## Runtime
 
-The Docker image still contains legacy modules for preservation and review, but the entrypoint does not import or launch them. They are not reachable through the public landing server. Do not assume they are safe for multi-user use: the old owner console uses shared state and a single-owner password design and is intentionally not part of this runtime.
+The Fly image now copies only `hackwin/public.py`. It does not install Playwright or copy the legacy owner console, runner, vault, agent modules, or their dependencies into the public web image. Those source files remain in the repository for controlled refactoring, but are not part of the public container.
 
-The container runs the public server as the unprivileged `pwuser` account. The page applies a per-response CSP nonce and security headers. It has no write routes and no access to project data or secrets.
+The container runs the standard-library public server as an unprivileged UID/GID 10001. No startup shell script, admin-password check, session key, Turnstile check, provider key, or agent process is required to render the UI. The page applies a per-response CSP nonce and security headers. It has no write routes and no access to project data or secrets.
 
 ## Local preview
 
@@ -43,3 +43,7 @@ Open `http://127.0.0.1:8080`.
 6. Add rate limits, audit events, CSRF protection, strict origin validation, and abuse controls to every state-changing route.
 7. Run unit, integration, browser, dependency, and security tests before deployment.
 8. Require explicit user approval before pushing, merging, deploying, or submitting externally.
+
+## Agent skills (source only; not started by the public page)
+
+The uploaded skill documents are preserved and mapped under [`skills/`](skills/README.md). `skill_registry.py` loads only fixed allowlisted paths and attaches the matching instructions to Builder, Security & Engineering Quality, UI & Tests, and Demo Video preparation. Discovery and Idea Conceiver use dedicated domain role contracts rather than unrelated generic coding skills. The public Fly image intentionally excludes this agent code until multi-user authorization and tenant isolation are complete.
