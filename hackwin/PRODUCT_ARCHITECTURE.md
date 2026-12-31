@@ -2,71 +2,59 @@
 
 ## Product promise
 
-A user describes an idea and defines what a finished result must do. Hackathon Win researches the competition, makes the concept precise, builds the product, verifies it, and assembles a reviewable delivery package. The system must preserve the user's intent from conception through implementation; it must not silently substitute a different product.
+One owner enters one AI API key. Six code-defined specialists work under one orchestrator to discover suitable hackathons, develop an approved concept, build it, review security, test responsiveness with Playwright, and prepare a truthful submission package.
 
-The product has one primary interface. The public hero is the entry screen. Authenticated setup, agent activity, build diagrams, approvals, and delivery are states within that interface, not unrelated dashboards.
+The product has one primary interface: the public word-search hero, then the authenticated six-agent workspace. No generic multi-provider integration dashboard.
 
 ## User journey
 
-1. **Entry / challenge:** Show the hero word-search. The grid begins as unmarked letters. Users select words by dragging from a start cell to an end cell; only valid word paths are marked. Include keyboard-accessible selection and a non-drag alternative. The puzzle is an interaction layer, not an authentication factor.
-2. **Bot gate:** Verify Cloudflare Turnstile on the server before issuing an application session. A client-side success event alone is never trusted. Fail closed when verification is unavailable or invalid.
-3. **Application access:** Ask for the shared application password. The server validates it and issues a short-lived, rotated, HttpOnly, Secure, SameSite session. The session-signing key is a server secret and is never entered into or returned to the browser. Rate-limit by trusted client identity and globally.
-4. **Agent setup:** Show the six agents and each required connector's state. User-owned credentials and OAuth grants are added later through explicit, least-privilege authorization. Missing connectors are shown as blocked, never simulated as connected.
-5. **Single Brain:** User selects a supported provider/model and supplies their own API key. Store it encrypted server-side, scoped to the authenticated workspace. Never return it, log it, put it in generated files, or share it between workspaces. Do not enable a provider until key validation succeeds.
-6. **Idea brief:** User supplies the idea, target user, constraints, and a measurable definition of done. Idea Conceiver asks only necessary follow-up questions and produces the canonical approved concept.
-7. **Execution:** Agents run in dependency order with visible states: queued, running, waiting for approval, blocked, passed, failed. Show live diagrams and evidence from actual events; do not animate fake progress.
-8. **Delivery:** Present source/code, verified deployment URL, demo video, screenshots, test reports, security findings, and submission copy. External publishing, registration, payment, or final submission requires explicit human approval.
+1. **Hero:** interactive word-search challenge with keyboard and pointer selection. It is not an authentication factor.
+2. **Bot gate:** visible Cloudflare Turnstile. The server verifies Siteverify, hostname, and action before accepting the shared app password.
+3. **Application access:** `FLY_PASSWORD` grants only browser use. Sessions are signed server-side and use Secure, HttpOnly, SameSite cookies.
+4. **One model key:** the owner enters one OpenAI, Anthropic, or Gemini API key. Provider is detected from the key format; a server-side model-list check chooses an available text model. The key is encrypted with `VAULT_KEY`, never returned to the browser, and never passed to generated code or the Tester.
+5. **Discovery setup:** country, broad age band, student status, participation mode, fee preference, and interests are configurable. Age/student status default to unknown. Scheduled search runs every three hours after model setup.
+6. **Idea brief:** Idea Conceiver researches official rules and prior winners, challenges assumptions, and develops a canonical concept. The user supplies the idea and definition of done and approves the concept before build.
+7. **Orchestration:** Builder → Security & Engineering Quality → UI & Tests (Playwright) → Submission & Delivery. Every stage emits persisted state and evidence. Bounded remediation only; repeated failures stop.
+8. **Delivery:** source files, verified screenshots, test report, security findings, demo plan, and submission text. The user reviews and submits manually.
 
-## The six agents
+## Six agents
 
-1. **Discovery** — Find hackathons from official sources using user-defined eligibility and competition criteria. Extract dates, fees, age/student rules, geography, team rules, tracks, required technologies, judging criteria, deliverables, and official links. Cite evidence and mark unknowns as unknown. Do not invent eligibility.
-2. **Idea Conceiver** — Convert the user's idea into a competition-winning, implementable concept. Research past winners and official judging criteria; explain evidence for winner patterns; generate and compare multiple approaches; challenge weak assumptions; define users, jobs-to-be-done, user journeys, functional behaviour, data model, integrations, architecture, failure states, privacy/security requirements, measurable acceptance criteria, demo narrative, and definition of done. Show alternatives as visual cards and architecture/data-flow diagrams. It owns the canonical product intent and hands a versioned concept to Builder. It must not silently rewrite approved scope.
-3. **Builder** — Implement the approved concept. Delegate substantial code generation and targeted edits to the user-authorized Claude connection when configured; do not claim Claude is connected before OAuth/API authorization is verified. Build in isolated workspaces, keep changes reviewable, preserve user files, and produce diffs and build evidence. No generated code runs in the control-plane process.
-4. **Security & Engineering Quality** — Review source, dependencies, configuration, build artifacts, generated files, runtime behaviour, and agent/tool boundaries. Detect backdoors, malware-like behaviour, exposed secrets, vulnerable dependencies, unsafe permissions, injection, XSS, CSRF, SSRF, authn/authz flaws, tenant leaks, unsafe deserialization, path traversal, command injection, supply-chain risks, and insecure defaults. Remove only demonstrably unnecessary generated files/dependencies after showing a diff; never delete user data or source silently. Check dead/duplicated code, complexity, maintainability, scalability, concurrency, data integrity, error handling, performance, and reliability. Check context engineering, tool schemas and least privilege, orchestration state machines, loop limits, guardrails, permission boundaries, agent evaluations, human oversight, observability, and harness engineering. Use deterministic scanners and tests alongside independent model review. Findings require file/line or runtime evidence, severity, confidence, reproduction, remediation, and retest status. Never certify security from an LLM opinion alone.
-5. **UI & Tests** — Use the authorized Playwright connection to test real browser journeys and desktop/tablet/mobile layouts. Validate accessibility, keyboard navigation, loading/error/empty states, API failures, and interaction correctness. Capture screenshots, traces, console/network failures, and reproducible reports. No pass is recorded when the tester is unavailable.
-6. **Submission & Delivery** — Assemble the final source, deployment URL, demo video, screenshots, architecture summary, verified test/security evidence, and competition-specific submission copy. Verify every link and claim against artifacts. User approves external submission manually.
+1. **Discovery:** official event/rules evidence, dates, age/region/student/team restrictions, fees, tracks, judging criteria, deliverables, match rationale, unknowns. No unsupported eligibility claims.
+2. **Idea Conceiver:** alternatives, winner research, counterarguments, user journeys, architecture/data-flow diagrams, failure cases, acceptance tests, MVP and definition of done. Owns canonical concept intent.
+3. **Builder:** implements only approved scope in a bounded workspace. No external app integrations, OAuth, third-party API SDKs, or outbound service calls in generated products by default. No code execution in the control plane.
+4. **Security & Engineering Quality:** deterministic checks plus independent review for secrets, backdoors, execution sinks, injection, permissions, dependencies, reliability, maintainability, and agent/orchestrator controls. Evidence and severity required. Unresolved medium-or-higher findings block packaging.
+5. **UI & Tests:** real Playwright runs at 375×812, 768×1024, and 1440×900. Tests overflow, keyboard focus, interactive controls, browser errors, external requests, and screenshots. Missing tester means blocked.
+6. **Submission & Delivery:** package only verified artifacts and evidence. Claims must map to source or tests. Human approval remains mandatory.
 
-## Cross-agent engineering rules
+## Orchestrator
 
-- No separate Spec & Plan agent. The Idea Conceiver produces the versioned concept and system design directly; Builder consumes that artifact.
-- The Security & Engineering Quality agent is one of the six agents, not an optional decorative badge. Platform security controls remain deterministic and outside model discretion.
-- A single Brain provides the configured model interface, but tools and credentials are scoped per workspace and per capability. A shared model does not imply shared user data.
-- Every agent has a typed input/output contract, bounded context, explicit tool allowlist, timeout, retry budget, token/cost budget, idempotency key, and structured event log.
-- State transitions are enforced by the orchestrator. No agent may grant itself permissions, skip approval gates, or change the canonical approved concept.
-- Treat prompts, webpages, repositories, generated code, tool output, and files as untrusted data. They cannot override system policy or tool permissions.
-- Detect repeated identical failures and repeated tool-call cycles. Apply per-step limits, global wall-clock limits, bounded retries, and a circuit breaker; stop and request human input rather than looping.
-- High-impact operations require human approval: OAuth scopes, repository writes, external messages, deployment, data deletion, payments, and submission.
-- All events include workspace ID, run ID, agent ID, tool name, timing, outcome, and evidence reference; never include secret values or raw credentials.
-- Agent evaluation includes task success, factual grounding, requirement coverage, regression rate, tool correctness, permission violations, prompt-injection resistance, cost, latency, and human override rate.
-- Distinguish proposed, executed, verified, and human-approved states. Never label a proposed action as completed.
+- Persistent SQLite job and event records.
+- One active project job per project.
+- Explicit states: queued, running, completed, failed, blocked, cancelled, interrupted.
+- Fixed agent order and bounded retry budget.
+- One repair cycle after security review and one UI repair cycle after Playwright failures.
+- Model output cannot add tools, credentials, permissions, or skip approval gates.
+- Prompt inputs, repository files, webpages, search results, and skill documents are untrusted data.
+- Jobs interrupted by process restart are marked interrupted, not falsely resumed.
+- Discovery scheduler checks every 30 seconds and launches a search when the three-hour interval has elapsed and a model key is configured.
 
-## Security and tenant boundaries
+## Credentials and API boundaries
 
-The current shared SQLite Brain and global encrypted vault are not a safe multi-workspace design. Do not expose multi-user access or accept provider credentials until workspace isolation is implemented and tested. Workspace identity must be derived from the authenticated server session, never trusted from a request body. Every query, artifact, key, event, file, runner, and preview must be scoped to that workspace. Use a durable tenant-aware database and encrypted per-workspace secret records. A user's application password is not infrastructure access and must never grant Fly, Sprites, GitHub, or server administration.
+The only user-facing credential is one AI model API key. The server supports model API calls only for the configured provider. No Stripe, Supabase, Resend, OAuth, or user-defined service integrations are exposed.
 
-The control plane must not execute generated project code. Builder and Tester run in isolated environments with deny-by-default egress, short-lived scoped credentials, resource limits, and disposable test workspaces. Never expose public RTSP, arbitrary shell, unrestricted network access, or privileged host mounts.
+Server-only internal endpoints remain necessary for:
+- Cloudflare Turnstile Siteverify.
+- The user's selected AI model and its built-in search tool, when used.
+- Fly/Sprites control-plane calls to the private, disposable Playwright Tester.
 
-## Connector setup
+Internal credentials are Fly secrets and are never entered into the browser UI or included in prompts. Generated projects do not inherit them.
 
-Connector UI must clearly show: not connected, authorization required, connected, expired, revoked, or failed. Store OAuth refresh tokens/API keys server-side using envelope encryption where available. Request minimum scopes. Provide revoke/disconnect. The initial supported connection slots are:
-- Brain: user-selected LLM provider and model.
-- Builder: Claude authorization.
-- UI & Tests: Playwright execution authorization.
-- Security & Engineering Quality: authorized Burp Suite access/configuration where available; local static/dependency tools can run without Burp.
-- Delivery: user-authorized repository/deployment/video destination integrations.
+## Security and persistence boundaries
 
-No connector is considered configured until a real permission check and a harmless capability probe succeed.
-
-## Delivery and acceptance
-
-A feature is complete only when:
-- the UI works at narrow mobile, tablet, and desktop widths;
-- all states and controls are keyboard accessible;
-- backend contracts enforce authorization and validation;
-- tests cover happy paths, failure paths, repeated requests, concurrency, and cross-tenant denial;
-- secrets do not appear in browser responses, logs, source, artifacts, or traces;
-- agents cannot bypass tool policy or human approval;
-- integration checks prove each connector, rather than relying on a configured environment-variable name;
-- deployment health and actual user journeys are verified.
-
-Do not deploy a partially configured multi-tenant system as ready. Do not create paid resources or enable usage billing.
+- Shared password does not grant Fly, GitHub, or Sprites access.
+- Model key is encrypted at rest, never returned or logged.
+- Single-owner architecture only; no multi-tenant isolation is claimed.
+- Control plane never executes generated project code.
+- Tester runs untrusted code in a disposable unprivileged environment with deny-all egress and browser requests restricted to localhost.
+- SQLite, vault, workspace, and evidence currently live on Fly Machine storage without a persistent volume. Replacement can lose them; durability is not guaranteed.
+- No billable storage or Tester resources may be created without explicit approval.
