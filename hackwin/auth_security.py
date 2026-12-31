@@ -14,6 +14,22 @@ _DK_BYTES = 32
 _MAX_PASSWORD_BYTES = 1024
 
 
+def verify_shared_password(candidate, expected):
+    """Constant-time verification for a high-entropy shared app password."""
+    if not isinstance(candidate, str) or not isinstance(expected, str):
+        return False
+    try:
+        candidate_bytes = candidate.encode("utf-8")
+        expected_bytes = expected.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    if not 24 <= len(candidate_bytes) <= _MAX_PASSWORD_BYTES:
+        return False
+    if not 24 <= len(expected_bytes) <= _MAX_PASSWORD_BYTES:
+        return False
+    return hmac.compare_digest(candidate_bytes, expected_bytes)
+
+
 def hash_password(password):
     if not isinstance(password, str) or len(password) < 24:
         raise ValueError("Admin password must contain at least 24 characters")
