@@ -15,9 +15,9 @@ from urllib.parse import urlparse
 
 import agents
 import broker
+import google_auth
 import sprites_runtime
 import vault
-import google_auth
 from brain import Brain
 
 HOST = os.environ.get("HW_BIND", "127.0.0.1")
@@ -341,7 +341,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if params.get("error") or not state_cookie:
                     raise google_auth.AuthError("OAuth callback rejected")
-                token, csrf = google_auth.complete_login(code, state, state_cookie)
+                token, _csrf = google_auth.complete_login(code, state, state_cookie)
                 return self.send_redirect("/", session_cookie=token, clear_oauth=True)
             except google_auth.AuthError:
                 return self.send_redirect("/?auth=failed", clear_oauth=True, clear_session=True)
