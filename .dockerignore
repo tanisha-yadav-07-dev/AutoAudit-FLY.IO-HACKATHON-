@@ -1,11 +1,5 @@
-.git
-.github
-.venv
-venv
-__pycache__
-*.py[cod]
-*.zip
-.env
-.env.*
-*.pem
-*.key
+# Build only the public landing page into the Fly dashboard image.
+*
+!Dockerfile
+!hackwin
+!hackwin/public.py
