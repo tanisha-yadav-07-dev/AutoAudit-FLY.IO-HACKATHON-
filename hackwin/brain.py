@@ -24,6 +24,10 @@ class Brain:
           CREATE TABLE IF NOT EXISTS facts(hid TEXT, key TEXT, val TEXT, PRIMARY KEY(hid,key));
           CREATE TABLE IF NOT EXISTS approvals(hid TEXT, gate TEXT, hash TEXT, at REAL, PRIMARY KEY(hid,gate));
           CREATE TABLE IF NOT EXISTS audit(at REAL, hid TEXT, event TEXT);
+          CREATE TABLE IF NOT EXISTS auth_sessions(
+            sid TEXT PRIMARY KEY, sub TEXT NOT NULL, created_at REAL NOT NULL,
+            expires_at REAL NOT NULL, revoked_at REAL
+          );
         """)
 
     def put(self, hid, key, val):
@@ -51,6 +55,34 @@ class Brain:
                     "SELECT hid FROM facts WHERE key='info' ORDER BY hid"
                 )
             ]
+
+    def create_auth_session(self, sid, sub, expires_at):
+        """Persist a signed Google session's revocation record."""
+        if not isinstance(sid, str) or len(sid) < 24 or not isinstance(sub, str) or not sub:
+            raise ValueError("Invalid authentication session")
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM auth_sessions WHERE expires_at <= ?", (time.time(),))
+            self.db.execute(
+                "INSERT INTO auth_sessions(sid,sub,created_at,expires_at,revoked_at) VALUES(?,?,?,?,NULL)",
+                (sid, sub, time.time(), float(expires_at)),
+            )
+
+    def auth_session_active(self, sid, sub):
+        with self.lock:
+            row = self.db.execute(
+                "SELECT sub FROM auth_sessions WHERE sid=? AND expires_at>? AND revoked_at IS NULL",
+                (sid, time.time()),
+            ).fetchone()
+        return bool(row) and hmac_compare(row[0], sub)
+
+    def revoke_auth_session(self, sid):
+        if not isinstance(sid, str) or not sid:
+            return
+        with self.lock, self.db:
+            self.db.execute(
+                "UPDATE auth_sessions SET revoked_at=? WHERE sid=? AND revoked_at IS NULL",
+                (time.time(), sid),
+            )
 
     def approval_artifact(self, hid, gate):
         """Bind each approval to its upstream facts so later edits revoke it."""

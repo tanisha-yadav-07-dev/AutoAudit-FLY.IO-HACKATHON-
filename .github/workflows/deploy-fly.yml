@@ -54,11 +54,12 @@ jobs:
         run: |
           for attempt in $(seq 1 18); do
             if curl --fail --silent --show-error https://hack-win.fly.dev/ -o /tmp/hack-win-home.html; then
-              if grep -q "Workspace setup required" /tmp/hack-win-home.html; then
-                echo "The Fly service is responding, but required authentication secrets are missing."
+              grep -q "Hack Win" /tmp/hack-win-home.html
+              grep -q "Continue with Google" /tmp/hack-win-home.html
+              if grep -q "Admin password" /tmp/hack-win-home.html; then
+                echo "Legacy password authentication UI must not ship."
                 exit 1
               fi
-              grep -q "Hackathon Win" /tmp/hack-win-home.html
               exit 0
             fi
             sleep 10

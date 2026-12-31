@@ -2,11 +2,11 @@
 
 import hashlib
 import hmac
-import ipaddress
 import json
 import os
 import secrets
 import socket
+import sqlite3
 import stat
 import threading
 import time
@@ -16,36 +16,42 @@ from urllib.parse import urlparse
 
 import agents
 import broker
+import google_auth
+import scheduler
 import sprites_runtime
 import vault
 from brain import Brain
 
 HOST = os.environ.get("HW_BIND", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8080"))
-PASSWORD = os.environ.get("HW_ADMIN_PASSWORD", "")
-SESSION_KEY = os.environ.get("HW_SESSION_KEY", "")
 ALLOWED_HOSTS = {
     x.strip().lower()
     for x in os.environ.get("HW_ALLOWED_HOSTS", "").split(",")
     if x.strip()
 }
-CONFIGURED = len(PASSWORD) >= 16 and len(SESSION_KEY) >= 32 and bool(ALLOWED_HOSTS)
+AUTH_READY, AUTH_MISSING = google_auth.configuration()
+REDIRECT_HOST = urlparse(os.environ.get("GOOGLE_REDIRECT_URI", "")).hostname or ""
+CONFIGURED = AUTH_READY and bool(ALLOWED_HOSTS) and REDIRECT_HOST.lower() in ALLOWED_HOSTS
 if not CONFIGURED:
-    # Keep the HTTP service alive so Fly health checks and the browser receive
-    # a clear setup page instead of a proxy 502. Authentication stays disabled.
+    missing = list(AUTH_MISSING)
+    if not ALLOWED_HOSTS:
+        missing.append("HW_ALLOWED_HOSTS")
+    if REDIRECT_HOST and REDIRECT_HOST.lower() not in ALLOWED_HOSTS:
+        missing.append("GOOGLE_REDIRECT_URI host must be in HW_ALLOWED_HOSTS")
     print(
-        "SECURITY CONFIGURATION REQUIRED: set HW_ADMIN_PASSWORD, HW_SESSION_KEY, "
-        "and HW_ALLOWED_HOSTS in Fly secrets. Authenticated routes remain disabled.",
+        "GOOGLE OIDC CONFIGURATION REQUIRED: " + ", ".join(missing)
+        + ". Private routes remain fail-closed.",
         flush=True,
     )
 
 brain = Brain(os.environ.get("BRAIN_PATH", "brain.db"))
-sessions, failures = {}, {}
+discovery_scheduler = None
+sessions = {}  # Ephemeral per-process rate counters; not the authentication authority.
 lock = threading.RLock()
 preview_lock = threading.RLock()
 gateway_servers = {}
 RUNNER_SOCKET = os.environ.get("RUNNER_SOCKET", "/run/hw-runner.sock")
-TTL = 1800
+TTL = google_auth.SESSION_TTL
 MAX_BODY = 16_384
 AI_BUDGET_PER_HOUR = 24
 
@@ -62,15 +68,15 @@ def consume_ai_budget(session, units):
 
 
 PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Hackathon Win · Control room</title><style>
-:root{font-family:Inter,ui-sans-serif,system-ui;color:#edf2f8;background:#090d14;font-synthesis:none}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% 0,#17243a 0,transparent 42%),#090d14;min-height:100vh}.wrap{max-width:1100px;margin:auto;padding:42px 22px}.top{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:38px}.brand{font-size:13px;letter-spacing:.22em;color:#aabbd0}.brand b{color:#fff}.muted{color:#8fa0b5}.project-button{display:block;width:100%;text-align:left;margin:7px 0}.login-panel{max-width:460px;margin:10vh auto}.separator{border:0;border-top:1px solid #273548;margin:22px 0}.gate-gap{margin-top:22px}.gate-small{margin-top:18px}.panel{background:#111925;border:1px solid #273548;border-radius:18px;padding:22px;margin:16px 0;box-shadow:0 18px 50px #0003}.hero{padding:30px}.eyebrow{color:#7dd3fc;font-size:11px;letter-spacing:.2em;text-transform:uppercase}h1{font-size:clamp(32px,5vw,52px);letter-spacing:-.04em;margin:12px 0}h2{font-size:18px;margin:0 0 12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{border:1px solid #4b789b;background:#17334a;color:#f3f8fc;padding:11px 15px;border-radius:10px;font-weight:650;cursor:pointer}.btn.secondary{background:#17212d;border-color:#344458}.btn.danger{background:#3a2028;border-color:#75404b}.btn:disabled{opacity:.5;cursor:wait}input,textarea,select{width:100%;background:#0b121c;border:1px solid #344458;border-radius:9px;padding:12px;color:#fff;margin:8px 0 14px}textarea{min-height:95px;resize:vertical}.actions{display:flex;gap:9px;flex-wrap:wrap}.item{border-top:1px solid #273548;padding:16px 0}.item:first-child{border:0}.status{font-size:12px;color:#9cc9df}.hidden{display:none}.notice{padding:12px;border-radius:10px;background:#18283a;color:#c4d7e8;margin:12px 0;white-space:pre-wrap}.pill{display:inline-block;border:1px solid #36546b;border-radius:20px;padding:3px 9px;font-size:11px;margin-right:6px}.gate{border-left:3px solid #e2b76c;padding-left:12px}.small{font-size:12px}.right{display:flex;gap:8px;align-items:center}@media(max-width:600px){.wrap{padding:22px 14px}.top{align-items:flex-start}.hero{padding:22px}}
-</style></head><body><main class="wrap"><header class="top"><div class="brand"><b>HACKATHON</b> / WIN CONTROL ROOM</div><div class="right"><span class="muted small">PRIVATE WORKSPACE</span><button class="btn secondary" id="logout" data-action="logout" hidden>Sign out</button></div></header><section id="login" class="panel login-panel"><div class="eyebrow">Restricted access</div><h2>Sign in to your workspace</h2><form id="loginForm"><label class="small muted" for="password">Admin password</label><input id="password" type="password" autocomplete="current-password" minlength="16" required><button class="btn" type="submit">Unlock workspace</button></form><div id="loginError" class="notice hidden"></div><p class="muted small">Access is limited to the configured project owner.</p></section><section id="app" class="hidden"><div class="panel hero"><div class="eyebrow">Agentic hackathon workflow</div><h1>Build with evidence.<br>Submit with control.</h1><p class="muted">Three explicit human approval gates. Agents can research and prepare; they cannot register, publish, or submit on your behalf.</p><div class="actions"><button class="btn" data-action="discover">Discover hackathons</button><button class="btn secondary" data-action="refresh">Refresh projects</button></div><div id="notice" class="notice hidden"></div></div><div class="grid"><section class="panel"><h2>Shared project state</h2><p class="muted small">Persisted hackathons, approvals and agent outputs.</p><div id="projects"></div></section><section class="panel"><h2>Connected providers</h2><p class="muted small">Only connection status is shown. Secret values remain server-side.</p><div id="providers"></div><div class="item"><label for="provider">Connect provider</label><select id="provider"><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option><option value="resend">Resend</option><option value="stripe">Stripe test mode</option><option value="supabase">Supabase</option></select><input id="supabaseUrl" type="url" placeholder="https://PROJECTREF.supabase.co" autocomplete="off" class="hidden"><input id="providerKey" type="password" placeholder="Paste provider key" autocomplete="off" spellcheck="false"><button class="btn secondary" data-action="connect">Encrypt and save key</button><p class="muted small">Key is sent over HTTPS, encrypted server-side, never returned to this page, and cleared from the input after the request.</p></div></section></div><section class="panel"><h2>Selected hackathon</h2><p id="selectedHint" class="muted">Choose a project from the left.</p><div id="detail" class="hidden"><div id="projectMeta"></div><div class="gate"><b>Gate 1 · Registration</b><p class="muted small">Review official rules and register on the host website yourself. Approval records your decision; it does not submit a registration.</p><button class="btn secondary" data-approve="register">Approve registration review</button></div><hr class="separator"><b>Idea coach</b><div id="chatlog" class="muted small"></div><textarea id="message" placeholder="Describe or refine your idea."></textarea><button class="btn" data-action="chat">Send to idea coach</button><div class="gate gate-gap"><b>Gate 2 · Idea</b><p class="muted small">Approve the current idea after reviewing the coach's critique.</p><button class="btn secondary" data-approve="idea">Approve idea</button></div><hr class="separator"><b>API requirement review</b><p class="muted small">The agent proposes minimal provider access. You must inspect each method and path.</p><button class="btn secondary" data-action="needs">Analyse API needs</button><div id="needs"></div><button class="btn secondary" data-approve="access">Approve proposed API access</button><div class="gate gate-small"><b>Build and quality checks</b><p class="muted small">The Tester uses a private Sprites 2 Playwright service, a fresh ephemeral fork, and returns screenshots plus test evidence. Code generation is not execution approval.</p><div class="actions"><button class="btn secondary" data-action="sprite-status">Check Sprites setup</button><button class="btn secondary" data-action="build">Build project</button><button class="btn secondary" data-action="run">Start isolated test run</button><button class="btn secondary" data-action="stop">Stop test run</button><button class="btn secondary" data-action="qa">Run QA</button><button class="btn secondary" data-action="package">Prepare submission pack</button><p id="previewStatus" class="muted small">Local preview stopped; remote QA not run.</p><div id="evidence" class="small"></div></div></div><div class="gate gate-small"><b>Gate 3 · Submission</b><p class="muted small">Final package approval only. You submit manually on the hackathon site.</p><button class="btn danger" data-approve="submit">Approve submission package</button></div></div></section></section></main><script>
+:root{font-family:Inter,ui-sans-serif,system-ui;color:#edf2f8;background:#090d14;font-synthesis:none}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% 0,#17243a 0,transparent 42%),#090d14;min-height:100vh}.wrap{max-width:1100px;margin:auto;padding:42px 22px}.top{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:38px}.brand{font-size:13px;letter-spacing:.22em;color:#aabbd0}.brand b{color:#fff}.muted{color:#8fa0b5}.project-button{display:block;width:100%;text-align:left;margin:7px 0}.login-panel{max-width:460px;margin:10vh auto}.separator{border:0;border-top:1px solid #273548;margin:22px 0}.gate-gap{margin-top:22px}.gate-small{margin-top:18px}.panel{background:#111925;border:1px solid #273548;border-radius:18px;padding:22px;margin:16px 0;box-shadow:0 18px 50px #0003}.hero{padding:30px}.eyebrow{color:#7dd3fc;font-size:11px;letter-spacing:.2em;text-transform:uppercase}h1{font-size:clamp(32px,5vw,52px);letter-spacing:-.04em;margin:12px 0}h2{font-size:18px;margin:0 0 12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{border:1px solid #4b789b;background:#17334a;color:#f3f8fc;padding:11px 15px;border-radius:10px;font-weight:650;cursor:pointer}.btn.secondary{background:#17212d;border-color:#344458}.btn.danger{background:#3a2028;border-color:#75404b}.btn:disabled{opacity:.5;cursor:wait}.btn-link{display:inline-block;text-decoration:none}input,textarea,select{width:100%;background:#0b121c;border:1px solid #344458;border-radius:9px;padding:12px;color:#fff;margin:8px 0 14px}textarea{min-height:95px;resize:vertical}.actions{display:flex;gap:9px;flex-wrap:wrap}.item{border-top:1px solid #273548;padding:16px 0}.item:first-child{border:0}.status{font-size:12px;color:#9cc9df}.hidden{display:none}.notice{padding:12px;border-radius:10px;background:#18283a;color:#c4d7e8;margin:12px 0;white-space:pre-wrap}.pill{display:inline-block;border:1px solid #36546b;border-radius:20px;padding:3px 9px;font-size:11px;margin-right:6px}.gate{border-left:3px solid #e2b76c;padding-left:12px}.small{font-size:12px}.right{display:flex;gap:8px;align-items:center}@media(max-width:600px){.wrap{padding:22px 14px}.top{align-items:flex-start}.hero{padding:22px}}
+</style></head><body><main class="wrap"><header class="top"><div class="brand"><b>HACKATHON</b> / WIN CONTROL ROOM</div><div class="right"><span class="muted small">PRIVATE WORKSPACE</span><button class="btn secondary" id="logout" data-action="logout" hidden>Sign out</button></div></header><section id="login" class="panel login-panel"><div class="eyebrow">Private owner workspace</div><h2>Hack Win · Evidence-led hackathon control room</h2><p class="muted">Discover opportunities, evaluate eligibility, develop stronger ideas and prepare submissions. External registration and submission always remain under your control.</p><a class="btn btn-link" href="/auth/google/start">Continue with Google</a><p id="loginError" class="notice hidden">Google sign-in was not completed. Try again.</p><p class="muted small">Only the configured Google account can access private workspace actions. Sign-in does not grant access to Fly.io, GitHub, Cloudflare or infrastructure credentials.</p></section><section id="publicPreview" class="panel"><div class="eyebrow">Workspace preview</div><div class="grid"><div class="item"><b>01 · Discover</b><p class="muted small">Find hackathons and check official eligibility requirements.</p></div><div class="item"><b>02 · Research</b><p class="muted small">Compare judging criteria, timelines and verifiable winner evidence.</p></div><div class="item"><b>03 · Conceive</b><p class="muted small">Generate differentiated ideas and challenge feasibility assumptions.</p></div><div class="item"><b>04 · Build & verify</b><p class="muted small">Human-approved implementation, isolated testing and evidence.</p></div></div></section><section id="app" class="hidden"><div class="panel hero"><div class="eyebrow">Agentic hackathon workflow</div><h1>Build with evidence.<br>Submit with control.</h1><p class="muted">Three explicit human approval gates. Agents can research and prepare; they cannot register, publish, or submit on your behalf.</p><div class="actions"><button class="btn" data-action="discover">Discover hackathons</button><button class="btn secondary" data-action="refresh">Refresh projects</button></div><div id="notice" class="notice hidden"></div></div><div class="grid"><section class="panel"><h2>Shared project state</h2><p class="muted small">Persisted hackathons, approvals and agent outputs.</p><div id="projects"></div></section><section class="panel"><h2>Connected providers</h2><p class="muted small">Only connection status is shown. Secret values remain server-side.</p><div id="providers"></div><div class="item"><label for="provider">Connect provider</label><select id="provider"><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option><option value="resend">Resend</option><option value="stripe">Stripe test mode</option><option value="supabase">Supabase</option></select><input id="supabaseUrl" type="url" placeholder="https://PROJECTREF.supabase.co" autocomplete="off" class="hidden"><input id="providerKey" type="password" placeholder="Paste provider key" autocomplete="off" spellcheck="false"><button class="btn secondary" data-action="connect">Encrypt and save key</button><p class="muted small">Key is sent over HTTPS, encrypted server-side, never returned to this page, and cleared from the input after the request.</p></div></section></div><section class="panel"><h2>Selected hackathon</h2><p id="selectedHint" class="muted">Choose a project from the left.</p><div id="detail" class="hidden"><div id="projectMeta"></div><div class="gate"><b>Gate 1 · Registration</b><p class="muted small">Review official rules and register on the host website yourself. Approval records your decision; it does not submit a registration.</p><button class="btn secondary" data-approve="register">Approve registration review</button></div><hr class="separator"><b>Idea coach</b><div id="chatlog" class="muted small"></div><textarea id="message" placeholder="Describe or refine your idea."></textarea><button class="btn" data-action="chat">Send to idea coach</button><div class="gate gate-gap"><b>Gate 2 · Idea</b><p class="muted small">Approve the current idea after reviewing the coach's critique.</p><button class="btn secondary" data-approve="idea">Approve idea</button></div><hr class="separator"><b>API requirement review</b><p class="muted small">The agent proposes minimal provider access. You must inspect each method and path.</p><button class="btn secondary" data-action="needs">Analyse API needs</button><div id="needs"></div><button class="btn secondary" data-approve="access">Approve proposed API access</button><div class="gate gate-small"><b>Build and quality checks</b><p class="muted small">The Tester uses a private Sprites 2 Playwright service, a fresh ephemeral fork, and returns screenshots plus test evidence. Code generation is not execution approval.</p><div class="actions"><button class="btn secondary" data-action="sprite-status">Check Sprites setup</button><button class="btn secondary" data-action="build">Build project</button><button class="btn secondary" data-action="run">Start isolated test run</button><button class="btn secondary" data-action="stop">Stop test run</button><button class="btn secondary" data-action="qa">Run QA</button><button class="btn secondary" data-action="package">Prepare submission pack</button><p id="previewStatus" class="muted small">Local preview stopped; remote QA not run.</p><div id="evidence" class="small"></div></div></div><div class="gate gate-small"><b>Gate 3 · Submission</b><p class="muted small">Final package approval only. You submit manually on the hackathon site.</p><button class="btn danger" data-approve="submit">Approve submission package</button></div></div></section></section></main><script>
 let csrf='',active='';
 const $=id=>document.getElementById(id);
-async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:body?JSON.stringify(body):undefined,credentials:'same-origin'});let j={};try{j=await r.json()}catch{}if(r.status===401&&path!=='/auth/login'){showLogin();throw Error('Session expired')}if(!r.ok)throw Error(j.error||'Request failed');return j}
+async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:body?JSON.stringify(body):undefined,credentials:'same-origin'});let j={};try{j=await r.json()}catch{}if(r.status===401){showLogin();throw Error('Session expired')}if(!r.ok)throw Error(j.error||'Request failed');return j}
 function note(s){$('notice').textContent=s;$('notice').classList.remove('hidden')}
-function showLogin(){$('login').classList.remove('hidden');$('app').classList.add('hidden');$('logout').hidden=true}
-function showApp(c){csrf=c;$('login').classList.add('hidden');$('app').classList.remove('hidden');$('logout').hidden=false;refresh()}
-$('loginForm').onsubmit=async e=>{e.preventDefault();try{const j=await api('/auth/login',{password:$('password').value});$('password').value='';$('loginError').classList.add('hidden');showApp(j.csrf)}catch(x){$('loginError').textContent=x.message;$('loginError').classList.remove('hidden')}};
+function showLogin(){$('login').classList.remove('hidden');$('publicPreview').classList.remove('hidden');$('app').classList.add('hidden');$('logout').hidden=true}
+function showApp(c){csrf=c;$('login').classList.add('hidden');$('publicPreview').classList.add('hidden');$('app').classList.remove('hidden');$('logout').hidden=false;refresh()}
+if(new URLSearchParams(location.search).get('auth')==='failed')$('loginError').classList.remove('hidden');
 async function logout(){try{await api('/auth/logout',{})}finally{csrf='';showLogin()}}
 async function refresh(){try{const j=await api('/api/state');$('projects').innerHTML='';j.projects.forEach(p=>{const b=document.createElement('button');b.className='btn secondary project-button';b.textContent=p.name+' · '+p.id;b.onclick=()=>select(p.id);$('projects').append(b)});$('providers').innerHTML=j.providers.map(p=>'<div class="item">'+p.name+' <span class="pill">'+(p.connected?'CONNECTED':'NOT CONNECTED')+'</span></div>').join('');if(active)await select(active)}catch(e){note(e.message)}}
 async function select(id){active=id;const j=await api('/api/project/'+id);$('detail').classList.remove('hidden');$('selectedHint').textContent='';$('projectMeta').innerHTML='<h2>'+esc(j.info.name)+'</h2><p class="muted small">'+esc(j.info.deadline||'Deadline unverified')+' · '+esc(j.info.eligible||'unverified')+'</p><p><a target="_blank" rel="noopener noreferrer" href="'+esc(j.info.url)+'">Open official hackathon page</a></p><p class="muted small">Idea: '+esc(j.idea||'Not recorded yet')+'</p>';const c=j.chat||[];$('chatlog').textContent=c.map(x=>(x.student?'You: '+x.student:'Coach: '+x.coach)).join('\n');$('previewStatus').textContent='Local preview: '+(j.preview||'stopped')+' · remote QA: '+(j.qa?(j.qa.fails&&j.qa.fails.length?'failed':'passed'):'not run');$('evidence').textContent='';if(j.qa&&j.qa.evidence_sha256){const a=document.createElement('a');a.href='/api/evidence/'+encodeURIComponent(id);a.textContent='Download verified Playwright screenshots';a.rel='noopener';$('evidence').append(a)}$('needs').textContent=(j.brief?'Host research: '+JSON.stringify(j.brief,null,2)+'\n\n':'')+(j.needs?'Proposed API access: '+JSON.stringify(j.needs,null,2):'No API access plan proposed.')}
@@ -93,33 +99,28 @@ def safe_hid(hid):
     )
 
 
-def session_cookie(token):
-    sig = hmac.new(SESSION_KEY.encode(), token.encode(), hashlib.sha256).hexdigest()
-    return token + "." + sig
-
-
 def valid_session(handler):
-    raw = handler.headers.get("Cookie", "")
-    cookie_value = ""
-    for part in raw.split(";"):
-        if part.strip().startswith("__Host-hw_session="):
-            cookie_value = part.strip()[18:]
-    try:
-        value, sig = cookie_value.split(".", 1)
-        expected = hmac.new(
-            SESSION_KEY.encode(), value.encode(), hashlib.sha256
-        ).hexdigest()
-        if not hmac.compare_digest(sig, expected):
-            return None
-        with lock:
-            item = sessions.get(value)
-            if not item or item["expires"] < time.time():
-                sessions.pop(value, None)
-                return None
-            item["expires"] = time.time() + TTL
-            return item
-    except (ValueError, AttributeError):
+    cookie = google_auth.cookie_value(handler.headers, "__Host-hw_session")
+    claims = google_auth.read_session(cookie)
+    if not claims:
         return None
+    sid = claims.get("sid")
+    if not isinstance(sid, str) or len(sid) < 24:
+        return None
+    try:
+        if not brain.auth_session_active(sid, claims.get("sub", "")):
+            return None
+    except sqlite3.Error:
+        return None
+    with lock:
+        item = sessions.get(sid)
+        if item is None:
+            item = {
+                **claims, "last_action": 0, "provider_window": 0,
+                "provider_count": 0, "ai_window": 0, "ai_used": 0,
+            }
+            sessions[sid] = item
+        return item
 
 
 def runner_call(action, hid, token=None):
@@ -245,6 +246,23 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_redirect(self, location, session_cookie=None, oauth_cookie=None, clear_session=False, clear_oauth=False):
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if session_cookie:
+            self.send_header("Set-Cookie", f"__Host-hw_session={session_cookie}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={TTL}")
+        if oauth_cookie:
+            self.send_header("Set-Cookie", f"__Host-hw_oauth={oauth_cookie}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=300")
+        if clear_session:
+            self.send_header("Set-Cookie", "__Host-hw_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0")
+        if clear_oauth:
+            self.send_header("Set-Cookie", "__Host-hw_oauth=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def send_evidence(self, body):
         self.send_response(200)
         self.send_header("Content-Type", "application/zip")
@@ -258,34 +276,6 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def send_page(self):
-        if not CONFIGURED:
-            body = (
-                b"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-                b"<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                b"<meta name='color-scheme' content='dark'><title>Hackathon Win - Setup required</title>"
-                b"<style>body{margin:0;min-height:100vh;display:grid;place-items:center;"
-                b"background:#090d14;color:#edf2f8;font:16px system-ui;padding:24px}"
-                b"main{max-width:620px;background:#111925;border:1px solid #344458;"
-                b"border-radius:16px;padding:28px}h1{font-size:26px}p,li{color:#b7c5d5;line-height:1.6}"
-                b"code{color:#9bdcff}</style></head><body><main><h1>Workspace setup required</h1>"
-                b"<p>The web service is running, but secure sign-in is unavailable until the owner "
-                b"configures the required Fly.io secrets.</p><ul><li><code>HW_ADMIN_PASSWORD</code> "
-                b"(at least 16 characters)</li><li><code>HW_SESSION_KEY</code> (at least 32 characters)</li>"
-                b"<li><code>HW_ALLOWED_HOSTS</code> (hostname: <code>hack-win.fly.dev</code>)</li></ul>"
-                b"<p>No default password or public setup route is enabled. The private workspace remains locked.</p>"
-                b"</main></body></html>"
-            )
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
         nonce = secrets.token_urlsafe(18)
         page = PAGE.replace("<style>", f'<style nonce="{nonce}">').replace(
             "<script>", f'<script nonce="{nonce}">'
@@ -335,13 +325,37 @@ class Handler(BaseHTTPRequestHandler):
         print("web request failed")
 
     def do_GET(self):
-        path = urlparse(self.path).path
-        if not CONFIGURED and path != "/":
-            return self.send_json(503, {"error": "Secure workspace configuration is incomplete"})
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path == "/":
             return self.send_page()
+        if path in ("/auth/google/start", "/auth/google/callback") and not CONFIGURED:
+            return self.send_json(503, {"error": "Google sign-in is not configured"})
+        if path == "/auth/google/start":
+            try:
+                destination, state_cookie = google_auth.create_login()
+                return self.send_redirect(destination, oauth_cookie=state_cookie)
+            except google_auth.AuthError:
+                return self.send_json(503, {"error": "Google sign-in is temporarily unavailable"})
+        if path == "/auth/google/callback":
+            from urllib.parse import parse_qs
+            params = parse_qs(parsed.query, keep_blank_values=True)
+            code = params.get("code", [""])[0]
+            state = params.get("state", [""])[0]
+            state_cookie = google_auth.cookie_value(self.headers, "__Host-hw_oauth")
+            try:
+                if params.get("error") or not state_cookie:
+                    raise google_auth.AuthError("OAuth callback rejected")
+                token, _csrf = google_auth.complete_login(code, state, state_cookie)
+                claims = google_auth.read_session(token)
+                if not claims:
+                    raise google_auth.AuthError("Session creation failed")
+                brain.create_auth_session(claims["sid"], claims["sub"], claims["exp"])
+                return self.send_redirect("/", session_cookie=token, clear_oauth=True)
+            except (google_auth.AuthError, sqlite3.Error, ValueError):
+                return self.send_redirect("/?auth=failed", clear_oauth=True, clear_session=True)
         if path == "/auth/status":
-            s = valid_session(self)
+            s = valid_session(self) if CONFIGURED else None
             return self.send_json(
                 200,
                 {"authenticated": True, "csrf": s["csrf"]}
@@ -349,6 +363,8 @@ class Handler(BaseHTTPRequestHandler):
                 else {"authenticated": False},
                 clear=not bool(s),
             )
+        if not CONFIGURED:
+            return self.send_json(503, {"error": "Google sign-in is not configured"})
         s = valid_session(self)
         if not s:
             return self.send_json(401, {"error": "Sign in required"})
@@ -401,6 +417,9 @@ class Handler(BaseHTTPRequestHandler):
                     "providers": [
                         {"name": n, "connected": n in connected} for n in vault.CATALOG
                     ],
+                    "discovery": discovery_scheduler.status()
+                    if discovery_scheduler
+                    else brain.get("_system", "discovery_status", {"state": "not_started"}),
                 },
             )
         if path.startswith("/api/project/"):
@@ -434,32 +453,6 @@ class Handler(BaseHTTPRequestHandler):
             data = self.read_json()
         except (ValueError, json.JSONDecodeError):
             return self.send_json(400, {"error": "Invalid request"})
-        if path == "/auth/login":
-            forwarded_ip = self.headers.get("Fly-Client-IP", "").strip()
-            try:
-                ip = str(ipaddress.ip_address(forwarded_ip))
-            except ValueError:
-                ip = self.client_address[0]
-            now = time.time()
-            with lock:
-                if len(failures) > 2048:
-                    for old_ip in list(failures)[:512]:
-                        failures.pop(old_ip, None)
-                recent = [t for t in failures.get(ip, []) if now - t < 900]
-                if len(recent) >= 5:
-                    return self.send_json(
-                        429, {"error": "Too many attempts. Try again later."}
-                    )
-                if not hmac.compare_digest(
-                    str(data.get("password", "")).encode(), PASSWORD.encode()
-                ):
-                    recent.append(now)
-                    failures[ip] = recent
-                    return self.send_json(401, {"error": "Invalid credentials"})
-                failures.pop(ip, None)
-                token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-                sessions[token] = {"csrf": csrf, "expires": now + TTL}
-            return self.send_json(200, {"csrf": csrf}, cookie=session_cookie(token))
         s = valid_session(self)
         if not s:
             return self.send_json(401, {"error": "Sign in required"})
@@ -505,12 +498,13 @@ class Handler(BaseHTTPRequestHandler):
                 },
             )
         if path == "/auth/logout":
-            raw = self.headers.get("Cookie", "")
-            for part in raw.split(";"):
-                if part.strip().startswith("__Host-hw_session="):
-                    cookie_value = part.strip()[18:].split(".", 1)[0]
-                    with lock:
-                        sessions.pop(cookie_value, None)
+            sid = s.get("sid")
+            try:
+                brain.revoke_auth_session(sid)
+            except sqlite3.Error:
+                return self.send_json(503, {"error": "Session revocation could not be confirmed"}, clear=True)
+            with lock:
+                sessions.pop(sid, None)
             stop_all_previews()
             return self.send_json(200, {"ok": True}, clear=True)
         hid = data.get("hid")
@@ -626,7 +620,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(
                         429, {"error": "AI action budget reached for this hour"}
                     )
-                new = agents.discover(brain)
+                try:
+                    new = (
+                        discovery_scheduler.run_now()
+                        if discovery_scheduler
+                        else agents.discover(brain)
+                    )
+                except RuntimeError:
+                    return self.send_json(
+                        503, {"error": "Discovery could not complete. Check provider configuration or an active run."}
+                    )
                 return self.send_json(
                     200,
                     {"message": "Discovery complete. New records: " + ", ".join(new)},
@@ -902,9 +905,16 @@ class LimitedWebServer(ThreadingHTTPServer):
 
 
 def serve():
+    global discovery_scheduler
     server = LimitedWebServer((HOST, PORT), Handler)
+    discovery_scheduler = scheduler.DiscoveryScheduler(brain)
+    discovery_scheduler.start()
     print(f"Hackathon Win console listening on port {PORT}", flush=True)
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    finally:
+        discovery_scheduler.stop()
+        server.server_close()
 
 
 if __name__ == "__main__":

@@ -26,6 +26,14 @@ CATALOG = {
         "spends API credit",
         "platform.openai.com; use a project key and budget",
     ),
+    "gemini": (
+        "https://generativelanguage.googleapis.com",
+        "x-goog-api-key",
+        "",
+        "AI + web search",
+        "spends Google AI Studio API quota",
+        "aistudio.google.com; create an API key and review usage limits",
+    ),
     "resend": (
         "https://api.resend.com",
         "authorization",
@@ -120,11 +128,27 @@ def load():
         if not isinstance(data, dict):
             raise TypeError("invalid vault")
         for name, record in data.items():
+            if name == "_settings":
+                if (
+                    not isinstance(record, dict)
+                    or record.get("provider") not in ("anthropic", "openai", "gemini")
+                    or not isinstance(record.get("model"), str)
+                    or re.fullmatch(r"[A-Za-z0-9._-]{1,120}", record["model"]) is None
+                ):
+                    raise ValueError("invalid LLM selection")
+                continue
             if (
                 name not in CATALOG
                 or not isinstance(record, dict)
                 or not isinstance(record.get("key"), str)
                 or not host_allowed(name, record.get("host"))
+                or (
+                    record.get("model") is not None
+                    and (
+                        not isinstance(record.get("model"), str)
+                        or re.fullmatch(r"[A-Za-z0-9._-]{1,120}", record["model"]) is None
+                    )
+                )
             ):
                 raise ValueError("invalid provider record")
         return data
@@ -132,25 +156,7 @@ def load():
         raise RuntimeError("Vault could not be decrypted or parsed") from exc
 
 
-def connect(name, key, host=None):
-    if name not in CATALOG:
-        raise ValueError("Provider is not supported")
-    base = CATALOG[name][0]
-    if not key or not isinstance(key, str) or len(key) > 4096:
-        raise ValueError("A valid provider key is required")
-    if name == "stripe" and not key.startswith(("sk_test_", "rk_test_")):
-        raise ValueError("Only Stripe test keys are accepted")
-    if name == "supabase":
-        if not host_allowed(name, host):
-            raise ValueError(
-                "Use the exact HTTPS project URL: https://PROJECTREF.supabase.co"
-            )
-        if not _valid_supabase_key(key):
-            raise ValueError(
-                "Only a Supabase publishable key or legacy anon JWT is accepted"
-            )
-        base = host.rstrip("/")
-    data = {**load(), name: {"key": key, "host": base}}
+def _save(data):
     token = _fernet().encrypt(json.dumps(data, separators=(",", ":")).encode())
     target = path()
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -169,3 +175,48 @@ def connect(name, key, host=None):
             tmp.unlink()
         except FileNotFoundError:
             pass
+
+
+def connect(name, key, host=None, model=None):
+    if name not in CATALOG:
+        raise ValueError("Provider is not supported")
+    base = CATALOG[name][0]
+    if not key or not isinstance(key, str) or len(key) > 4096:
+        raise ValueError("A valid provider key is required")
+    if name in ("anthropic", "openai", "gemini") and (
+        not isinstance(model, str)
+        or re.fullmatch(r"[A-Za-z0-9._-]{1,120}", model) is None
+    ):
+        raise ValueError("Choose a valid model identifier")
+    if name == "stripe" and not key.startswith(("sk_test_", "rk_test_")):
+        raise ValueError("Only Stripe test keys are accepted")
+    if name == "supabase":
+        if not host_allowed(name, host):
+            raise ValueError(
+                "Use the exact HTTPS project URL: https://PROJECTREF.supabase.co"
+            )
+        if not _valid_supabase_key(key):
+            raise ValueError(
+                "Only a Supabase publishable key or legacy anon JWT is accepted"
+            )
+        base = host.rstrip("/")
+    data = {**load(), name: {"key": key, "host": base}}
+    if model is not None and name in ("anthropic", "openai", "gemini"):
+        data[name]["model"] = model
+        data["_settings"] = {"provider": name, "model": model}
+    _save(data)
+
+
+def select_llm(provider, model):
+    if (
+        provider not in ("anthropic", "openai", "gemini")
+        or not isinstance(model, str)
+        or re.fullmatch(r"[A-Za-z0-9._-]{1,120}", model) is None
+    ):
+        raise ValueError("Invalid LLM selection")
+    data = load()
+    if provider not in data:
+        raise ValueError("Connect this provider before selecting it")
+    data[provider]["model"] = model
+    data["_settings"] = {"provider": provider, "model": model}
+    _save(data)

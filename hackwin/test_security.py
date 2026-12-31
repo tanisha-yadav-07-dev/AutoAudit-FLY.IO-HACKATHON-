@@ -1,5 +1,6 @@
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -12,6 +13,22 @@ import runner
 import vault
 from brain import Brain
 from guard import assert_no_secrets, clean, safe_path, safe_url
+from skillbook import context_for
+
+
+class SkillTests(unittest.TestCase):
+    def test_only_explicit_reviewed_skills_are_loaded(self):
+        guidance = context_for(("tdd", "security"))
+        self.assertIn("SKILL.md", guidance)
+        self.assertIn("SKILL (3).md", guidance)
+        self.assertIn("parameterized database queries", guidance)
+        self.assertNotIn("npm audit", guidance)
+
+    def test_unknown_or_untyped_skills_fail_closed(self):
+        with self.assertRaises(ValueError):
+            context_for(("unknown-skill",))
+        with self.assertRaises(TypeError):
+            context_for("security")
 
 
 class T(unittest.TestCase):
@@ -32,6 +49,15 @@ class T(unittest.TestCase):
         b.approve("1", "idea", "A")
         self.assertTrue(b.approved("1", "idea", "A"))
         self.assertFalse(b.approved("1", "idea", "B"))
+
+    def test_google_session_is_persisted_and_revoked(self):
+        b = Brain(":memory:")
+        sid = "s" * 32
+        b.create_auth_session(sid, "google-subject", time.time() + 60)
+        self.assertTrue(b.auth_session_active(sid, "google-subject"))
+        self.assertFalse(b.auth_session_active(sid, "another-subject"))
+        b.revoke_auth_session(sid)
+        self.assertFalse(b.auth_session_active(sid, "google-subject"))
 
     def test_injected_discovery_cannot_approve(self):
         evil = {
