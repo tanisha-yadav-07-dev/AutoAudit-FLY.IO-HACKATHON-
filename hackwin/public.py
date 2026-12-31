@@ -31,6 +31,8 @@ button,a{font:inherit}button{cursor:pointer}.topbar{height:76px;display:flex;ali
 .after{padding:100px clamp(22px,8vw,128px);max-width:1600px;margin:auto;display:grid;grid-template-columns:1fr 1fr;gap:50px;align-items:center}.after h2{font-family:var(--serif);font-size:clamp(38px,5vw,62px);font-weight:400;letter-spacing:-.05em;margin:14px 0}.after p{color:var(--muted);line-height:1.8;max-width:520px}.principles{display:grid;grid-template-columns:1fr 1fr;gap:12px}.principle{border:1px solid var(--line);padding:20px;background:var(--panel);min-height:120px}.principle b{display:block;font-family:var(--serif);font-size:21px;font-weight:400;margin-bottom:8px}.principle span{font-size:12px;line-height:1.6;color:var(--muted)}
 footer{border-top:1px solid var(--line);padding:28px clamp(22px,5vw,76px);display:flex;justify-content:space-between;color:var(--muted);font-size:11px;letter-spacing:.08em}
 .drawer{position:fixed;inset:0;z-index:30;display:none}.drawer.open{display:block}.scrim{position:absolute;inset:0;background:#10130f88}.drawer-panel{position:absolute;left:0;top:0;bottom:0;width:min(360px,88vw);background:var(--panel);padding:30px;border-right:1px solid var(--line);transform:translateX(-100%);transition:transform .25s}.drawer.open .drawer-panel{transform:translateX(0)}.drawer-close{float:right}.drawer-title{font-family:var(--serif);font-size:30px;margin:55px 0 25px}.drawer-link{display:block;color:var(--ink);text-decoration:none;border-top:1px solid var(--line);padding:17px 0;font-size:14px}
+
+.cookie-notice{position:fixed;z-index:40;left:clamp(14px,3vw,34px);right:clamp(14px,3vw,34px);bottom:clamp(14px,3vw,28px);max-width:760px;margin-left:auto;background:var(--panel);color:var(--ink);border:1px solid var(--line);box-shadow:0 18px 60px rgba(0,0,0,.18);padding:22px 24px;display:none;gap:18px;align-items:center}.cookie-notice.visible{display:flex}.cookie-copy{flex:1;min-width:0}.cookie-copy strong{display:block;font-family:var(--serif);font-size:21px;font-weight:400;margin-bottom:6px}.cookie-copy p{font-size:12px;line-height:1.6;color:var(--muted);margin:0}.cookie-actions{display:flex;gap:8px;flex-wrap:wrap}.cookie-actions button,.cookie-actions a{border:1px solid var(--line);background:transparent;color:var(--ink);padding:10px 13px;font-size:11px;text-decoration:none;white-space:nowrap}.cookie-actions .cookie-accept{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:750}.cookie-policy{position:fixed;inset:0;z-index:50;background:#10130f99;display:none;align-items:center;justify-content:center;padding:18px}.cookie-policy.open{display:flex}.cookie-policy-card{width:min(560px,100%);max-height:min(80svh,620px);overflow:auto;background:var(--panel);color:var(--ink);border:1px solid var(--line);padding:26px;box-shadow:0 20px 70px #0004}.cookie-policy-card h2{font-family:var(--serif);font-weight:400;font-size:32px;margin:0 0 14px}.cookie-policy-card p{font-size:13px;line-height:1.75;color:var(--muted)}.cookie-policy-card button{background:var(--accent);border:0;padding:11px 16px;color:var(--accent-ink);font-weight:700}.cookie-footer-link{color:inherit;text-decoration:underline;text-underline-offset:3px}@media(max-width:700px){.cookie-notice{left:12px;right:12px;bottom:12px;display:none;flex-direction:column;align-items:stretch;padding:18px}.cookie-notice.visible{display:flex}.cookie-actions{display:grid;grid-template-columns:1fr 1fr}.cookie-actions a{grid-column:1/-1;text-align:center}}
 @media(max-width:850px){.hero{grid-template-columns:1fr;padding-top:130px;gap:45px}.puzzle-wrap{max-width:560px;width:100%;margin:auto}.hero-meta{margin-top:35px}.after{grid-template-columns:1fr}.agents-scroll{height:auto}.agents-sticky{position:relative;height:auto;overflow:visible}.agents-top{align-items:flex-start;flex-direction:column}.track-viewport{overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:30px}.track{transform:none!important}.agent-card{scroll-snap-align:start;width:min(82vw,340px);height:390px}.progress-line{display:none}}
 @media(max-width:520px){.topbar{height:66px;padding:0 16px}.top-note{display:none}.hero{padding:112px 20px 55px}.hero h1{font-size:55px}.hero-meta{gap:15px}.hero-meta b{font-size:16px}.puzzle-wrap{padding:16px}.letter{font-size:16px}.section-intro{padding:70px 20px 30px}.agents-top{padding:26px 20px 18px}.track-viewport{padding-left:20px;padding-right:20px}.agent-card{min-height:350px}.after{padding:70px 20px}.principles{grid-template-columns:1fr 1fr}footer{padding:24px 20px;gap:15px;flex-direction:column}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.drawer-panel{transition:none}.letter{transition:none}.track-viewport{overflow-x:auto;scroll-snap-type:x mandatory}.agent-card{scroll-snap-align:start}}
@@ -72,7 +74,13 @@ footer{border-top:1px solid var(--line);padding:28px clamp(22px,5vw,76px);displa
 </section>
 <section class="after" id="method"><div><div class="eyebrow">Built around control</div><h2>AI does the work.<br>You own the decisions.</h2><p>Research and implementation should move quickly. Access, approvals and final submissions should not. Hackathon Win is designed to keep the evidence visible and the important decisions in your hands.</p><a class="text-link" href="#top">Back to the beginning ↑</a></div><div class="principles"><div class="principle"><b>Scoped access</b><span>Agents receive only the repository and tools required for their task.</span></div><div class="principle"><b>Visible progress</b><span>Work is tracked through real outputs, checks and handoffs.</span></div><div class="principle"><b>Independent review</b><span>Security and testing challenge the Builder's output.</span></div><div class="principle"><b>Human approval</b><span>You decide what gets merged, published or submitted.</span></div></div></section>
 </main>
-<footer><span>HACKATHON / WIN</span><span>Build with evidence. Submit with control.</span><span>© 2026</span></footer>
+
+<section class="cookie-notice" id="cookieNotice" role="region" aria-label="Cookie preferences">
+ <div class="cookie-copy"><strong>Your privacy matters.</strong><p>This public landing page does not use advertising or analytics cookies. Choose whether to allow optional cookies if they are introduced later. Your choice is saved in this browser.</p></div>
+ <div class="cookie-actions"><button class="cookie-accept" id="cookieAccept" type="button">Accept</button><button id="cookieReject" type="button">Reject</button><a href="#cookie-policy" id="cookieRead">Read cookie policy</a></div>
+</section>
+<div class="cookie-policy" id="cookiePolicy" role="dialog" aria-modal="true" aria-labelledby="cookiePolicyTitle" aria-hidden="true"><div class="cookie-policy-card"><h2 id="cookiePolicyTitle">Cookie policy</h2><p><strong>Current use:</strong> this public landing page does not set HTTP cookies and does not load advertising, analytics, or third-party tracking scripts.</p><p><strong>Your preference:</strong> when you select Accept or Reject, the choice is stored in this browser's local storage under a versioned preference key so the notice does not reappear on every visit. This is browser storage, not a session key, authentication token, or server-side session.</p><p><strong>Optional cookies:</strong> none are currently active. If optional cookies or analytics are added in the future, they must remain disabled until consent is given, and this policy must be updated to identify their purpose and provider.</p><button id="cookiePolicyClose" type="button">Close</button></div></div>
+<footer><span>HACKATHON / WIN</span><span>Build with evidence. Submit with control.</span><span>© 2026 · <a class="cookie-footer-link" href="#cookie-policy" id="cookieFooterLink">Cookies</a></span></footer>
 <script nonce="__NONCE__">
 (()=>{'use strict';
 const letters=[
@@ -95,6 +103,17 @@ function checkWords(){const selected=[...grid.children].map((e,i)=>e.classList.c
 const drawer=document.getElementById('drawer'),open=document.getElementById('menuOpen');
 function setDrawer(v){drawer.classList.toggle('open',v);drawer.setAttribute('aria-hidden',String(!v));open.setAttribute('aria-expanded',String(v))}
 open.addEventListener('click',()=>setDrawer(true));document.getElementById('menuClose').addEventListener('click',()=>setDrawer(false));document.getElementById('scrim').addEventListener('click',()=>setDrawer(false));drawer.querySelectorAll('a').forEach(a=>a.addEventListener('click',()=>setDrawer(false)));
+
+const cookieNotice=document.getElementById('cookieNotice'),cookiePolicy=document.getElementById('cookiePolicy');
+const consentKey='hw_cookie_consent_v1';
+function readConsent(){try{return window.localStorage.getItem(consentKey)}catch(_){return null}}
+function saveConsent(choice){try{window.localStorage.setItem(consentKey,choice)}catch(_){/* Storage can be disabled; keep the notice available next visit. */}cookieNotice.classList.remove('visible')}
+if(!['accepted','rejected'].includes(readConsent()))cookieNotice.classList.add('visible');
+document.getElementById('cookieAccept').addEventListener('click',()=>saveConsent('accepted'));
+document.getElementById('cookieReject').addEventListener('click',()=>saveConsent('rejected'));
+function openCookiePolicy(event){if(event)event.preventDefault();cookiePolicy.classList.add('open');cookiePolicy.setAttribute('aria-hidden','false');document.getElementById('cookiePolicyClose').focus()}
+function closeCookiePolicy(){cookiePolicy.classList.remove('open');cookiePolicy.setAttribute('aria-hidden','true')}
+document.getElementById('cookieRead').addEventListener('click',openCookiePolicy);document.getElementById('cookieFooterLink').addEventListener('click',openCookiePolicy);document.getElementById('cookiePolicyClose').addEventListener('click',closeCookiePolicy);cookiePolicy.addEventListener('click',e=>{if(e.target===cookiePolicy)closeCookiePolicy()});document.addEventListener('keydown',e=>{if(e.key==='Escape')closeCookiePolicy()});
 document.getElementById('themeToggle').addEventListener('click',()=>{document.body.classList.toggle('dark');document.getElementById('themeToggle').textContent=document.body.classList.contains('dark')?'☾':'☼'});
 const section=document.getElementById('agentScroll'),track=document.getElementById('track'),fill=document.getElementById('progressFill'),hint=document.getElementById('scrollHint');
 const desktop=()=>window.matchMedia('(min-width: 851px)').matches&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -171,8 +190,13 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_HEAD(self):
-        self.send_response(200)
+        path = urlparse(self.path).path
+        if path not in ("/", "/healthz"):
+            self.send_response(404)
+        else:
+            self.send_response(200)
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
