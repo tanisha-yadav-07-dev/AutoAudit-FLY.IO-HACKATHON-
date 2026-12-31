@@ -22,7 +22,8 @@ class PublicLandingTests(unittest.TestCase):
         cls.thread.join(timeout=2)
 
     def test_home_is_public_and_contains_cookie_controls(self):
-        with urlopen(self.base + "/", timeout=3) as response:
+        # B310 is safe here: the target is a fixed loopback-only test server.
+        with urlopen(self.base + "/", timeout=3) as response:  # nosec B310
             page = response.read().decode("utf-8")
             self.assertEqual(response.status, 200)
             self.assertIn('id="cookieNotice"', page)
@@ -35,7 +36,7 @@ class PublicLandingTests(unittest.TestCase):
             self.assertNotIn("Set-Cookie", str(response.headers))
 
     def test_cookie_preference_is_not_a_session_or_auth_cookie(self):
-        with urlopen(self.base + "/", timeout=3) as response:
+        with urlopen(self.base + "/", timeout=3) as response:  # nosec B310
             page = response.read().decode("utf-8")
             self.assertIn("localStorage.setItem(consentKey,choice)", page)
             self.assertNotIn("sessionStorage", page)
@@ -43,7 +44,7 @@ class PublicLandingTests(unittest.TestCase):
             self.assertNotIn("Set-Cookie", str(response.headers))
 
     def test_security_headers_use_nonce_without_unsafe_inline(self):
-        with urlopen(self.base + "/", timeout=3) as response:
+        with urlopen(self.base + "/", timeout=3) as response:  # nosec B310
             csp = response.headers.get("Content-Security-Policy", "")
             page = response.read().decode("utf-8")
             match = re.search(r"script-src 'nonce-([^']+)'", csp)
@@ -54,18 +55,18 @@ class PublicLandingTests(unittest.TestCase):
 
     def test_unknown_routes_are_not_exposed(self):
         with self.assertRaises(HTTPError) as error:
-            urlopen(self.base + "/admin", timeout=3)
+            urlopen(self.base + "/admin", timeout=3)  # nosec B310
         self.assertEqual(error.exception.code, 404)
 
     def test_mutating_requests_are_not_exposed(self):
         request = Request(self.base + "/", data=b"{}", method="POST")
         with self.assertRaises(HTTPError) as error:
-            urlopen(request, timeout=3)
+            urlopen(request, timeout=3)  # nosec B310
         self.assertEqual(error.exception.code, 405)
         self.assertEqual(error.exception.headers.get("Allow"), "GET, HEAD")
 
     def test_health_endpoint(self):
-        with urlopen(self.base + "/healthz", timeout=3) as response:
+        with urlopen(self.base + "/healthz", timeout=3) as response:  # nosec B310
             self.assertEqual(response.status, 200)
             self.assertEqual(response.read(), b'{"status":"ok"}')
 
