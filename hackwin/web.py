@@ -131,7 +131,18 @@ def session_cookie(token):
     return token + "." + sig
 
 
+def client_ip(handler):
+    forwarded_ip = handler.headers.get("Fly-Client-IP", "").strip()
+    try:
+        return str(ipaddress.ip_address(forwarded_ip))
+    except ValueError:
+        return str(ipaddress.ip_address(handler.client_address[0]))
+
+
 def valid_session(handler):
+    ip = client_ip(handler)
+    if brain.ip_banned(ip):
+        return None
     raw = handler.headers.get("Cookie", "")
     cookie_value = ""
     for part in raw.split(";"):
@@ -143,6 +154,7 @@ def valid_session(handler):
             SESSION_KEY.encode(), value.encode(), hashlib.sha256
         ).hexdigest()
         if not hmac.compare_digest(sig, expected):
+            brain.record_login_failure(ip)
             return None
         with lock:
             item = sessions.get(value)
@@ -473,28 +485,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(403, {"error": "Automated login rejected"})
             if not isinstance(token, str) or not token or len(token) > 2048 or not verify_turnstile(token, self.headers.get("Fly-Client-IP", "")):
                 return self.send_json(403, {"error": "Cloudflare verification failed. Please try again."})
-            forwarded_ip = self.headers.get("Fly-Client-IP", "").strip()
-            try:
-                ip = str(ipaddress.ip_address(forwarded_ip))
-            except ValueError:
-                ip = self.client_address[0]
+            ip = client_ip(self)
             now = time.time()
             with lock:
                 if len(failures) > 2048:
                     for old_ip in list(failures)[:512]:
                         failures.pop(old_ip, None)
-                recent = [t for t in failures.get(ip, []) if now - t < 900]
-                if len(recent) >= 5:
-                    return self.send_json(
-                        429, {"error": "Too many attempts. Try again later."}
-                    )
+                if brain.ip_banned(ip):
+                    return self.send_json(403, {"error": "This IP address is permanently blocked after repeated authentication failures."})
                 if not hmac.compare_digest(
                     str(data.get("password", "")).encode(), PASSWORD.encode()
                 ):
-                    recent.append(now)
-                    failures[ip] = recent
-                    return self.send_json(401, {"error": "Invalid credentials"})
-                failures.pop(ip, None)
+                    attempts, banned = brain.record_login_failure(ip)
+                    if banned:
+                        return self.send_json(403, {"error": "Five failed authentication attempts. This IP address is permanently blocked."})
+                    return self.send_json(401, {"error": f"Invalid credentials. {5 - attempts} attempt(s) remain before permanent IP block."})
                 token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
                 sessions[token] = {"csrf": csrf, "expires": now + TTL}
             return self.send_json(200, {"csrf": csrf}, cookie=session_cookie(token))
