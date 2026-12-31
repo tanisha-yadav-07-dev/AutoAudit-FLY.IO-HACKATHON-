@@ -89,7 +89,7 @@ class AgentOrchestrator:
             next_at = time.time() + DISCOVERY_INTERVAL
             self.brain.put("_system", "discovery_next_at", next_at)
             self._finish(run_id, "completed", f"{len(new)} new hackathons found.")
-        except Exception:
+        except Exception:  # noqa: BLE001 - keep the scheduler alive and record a safe failure state
             self.brain.put("_system", "discovery_next_at", time.time() + DISCOVERY_INTERVAL)
             self._event(hid, run_id, "Discovery", "failed", "Search failed. No result was marked as verified; inspect the model key and retry.")
             self._finish(run_id, "failed", "Discovery did not complete.")
@@ -167,7 +167,7 @@ class AgentOrchestrator:
             self._event(hid, run_id, "UI & Tests", "blocked",
                         "Private Playwright Tester is not configured or did not complete. No QA pass was recorded.")
             self._finish(run_id, "blocked", "Playwright infrastructure is not ready.")
-        except Exception:
+        except Exception:  # noqa: BLE001 - suppress secret-bearing provider and tool exceptions
             self._event(hid, run_id, "Orchestrator", "failed",
                         "An agent failed. Sensitive exception details were suppressed; inspect server diagnostics.")
             self._finish(run_id, "failed", "Agent pipeline failed; no final delivery approval was created.")
@@ -198,6 +198,6 @@ class AgentOrchestrator:
                 next_at = self.brain.get("_system", "discovery_next_at", 0)
                 if time.time() >= float(next_at or 0) and not self.brain.active_agent_job("__system__", "discovery"):
                     self.start_discovery()
-            except Exception:
+            except Exception:  # noqa: BLE001,S112 - scheduler retries on the next bounded tick
                 # Scheduler errors are retried on the next tick; never crash the web server.
                 continue
