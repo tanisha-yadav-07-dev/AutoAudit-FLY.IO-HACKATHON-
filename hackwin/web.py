@@ -620,11 +620,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(
                         429, {"error": "AI action budget reached for this hour"}
                     )
-                new = (
-                    discovery_scheduler.run_now()
-                    if discovery_scheduler
-                    else agents.discover(brain)
-                )
+                try:
+                    new = (
+                        discovery_scheduler.run_now()
+                        if discovery_scheduler
+                        else agents.discover(brain)
+                    )
+                except RuntimeError:
+                    return self.send_json(
+                        503, {"error": "Discovery could not complete. Check provider configuration or an active run."}
+                    )
                 return self.send_json(
                     200,
                     {"message": "Discovery complete. New records: " + ", ".join(new)},
