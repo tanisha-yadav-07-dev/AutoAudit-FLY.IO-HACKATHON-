@@ -112,7 +112,7 @@ def discover(brain):
             previous = brain.get(hid, "info", {})
             brain.put(hid, "info", {**previous, **h})
             updated.append(hid)
-    brain.put("_system", "discovery_last_run", dt.datetime.now(dt.timezone.utc).isoformat())
+    brain.put("_system", "discovery_last_run", dt.datetime.now(dt.UTC).isoformat())
     brain.put("_system", "discovery_last_result", {"new": len(new), "updated": len(updated)})
     return new
 
