@@ -1,14 +1,13 @@
 """Bounded six-agent orchestration and three-hour Discovery scheduler."""
 
+import agents
 import os
 import secrets
+import sprites_runtime
 import threading
 import time
-from pathlib import Path
-
-import agents
-import sprites_runtime
 import vault
+from pathlib import Path
 
 
 DISCOVERY_INTERVAL = 3 * 60 * 60
