@@ -13,6 +13,22 @@ import runner
 import vault
 from brain import Brain
 from guard import assert_no_secrets, clean, safe_path, safe_url
+from skillbook import context_for
+
+
+class SkillTests(unittest.TestCase):
+    def test_only_explicit_reviewed_skills_are_loaded(self):
+        guidance = context_for(("tdd", "security"))
+        self.assertIn("SKILL.md", guidance)
+        self.assertIn("SKILL (3).md", guidance)
+        self.assertIn("parameterized database queries", guidance)
+        self.assertNotIn("npm audit", guidance)
+
+    def test_unknown_or_untyped_skills_fail_closed(self):
+        with self.assertRaises(ValueError):
+            context_for(("unknown-skill",))
+        with self.assertRaises(TypeError):
+            context_for("security")
 
 
 class T(unittest.TestCase):
