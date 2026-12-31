@@ -109,7 +109,7 @@ def verify_turnstile(token, remote_ip=""):
         pass
     request = urllib.request.Request("https://challenges.cloudflare.com/turnstile/v0/siteverify", data=urllib.parse.urlencode(fields).encode("ascii"), headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with urllib.request.urlopen(request, timeout=5) as response:  # nosec B310 -- request URL is the fixed Cloudflare HTTPS Siteverify endpoint above.
             if response.status != 200:
                 return False
             result = json.loads(response.read(8192))
