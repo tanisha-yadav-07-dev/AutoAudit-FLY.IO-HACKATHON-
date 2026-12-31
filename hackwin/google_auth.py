@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
-TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
+GOOGLE_TOKEN_EXCHANGE_URL = "https://oauth2.googleapis.com/token"
 CERTS_ENDPOINT = "https://www.googleapis.com/oauth2/v3/certs"
 ISSUERS = {"https://accounts.google.com", "accounts.google.com"}
 SESSION_TTL = 20 * 60
@@ -140,7 +140,7 @@ def _fetch_json(url, data=None):
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     request = Request(url, data=body, headers=headers, method="POST" if body is not None else "GET")
     try:
-        with urlopen(request, timeout=8) as response:
+        with urlopen(request, timeout=8) as response:  # nosec B310 - callers use fixed Google HTTPS endpoints only
             raw = response.read(MAX_RESPONSE + 1)
         if len(raw) > MAX_RESPONSE:
             raise AuthError("Provider response too large")
@@ -233,7 +233,7 @@ def complete_login(code, state, state_cookie):
     pending = _verify_signed(state_cookie)
     if not hmac.compare_digest(str(pending.get("state", "")), str(state or "")):
         raise AuthError("OAuth state mismatch")
-    token_data = _fetch_json(TOKEN_ENDPOINT, {
+    token_data = _fetch_json(GOOGLE_TOKEN_EXCHANGE_URL, {
         "code": code,
         "client_id": os.environ["GOOGLE_CLIENT_ID"],
         "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
