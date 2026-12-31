@@ -1,8 +1,10 @@
 """Agent orchestration. Model output is untrusted data; deterministic code enforces policy."""
 
+import ast
 import datetime as dt
 import hashlib
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -174,6 +176,72 @@ def read_files(folder):
     return result
 
 
+EXTERNAL_API_PATTERN = re.compile(
+    r"(?:requests|httpx|axios)\.(?:get|post|put|patch|delete)\s*\(|"
+    r"urllib\.request\.urlopen\s*\(|fetch\s*\(\s*['\"]https?://",
+    re.IGNORECASE,
+)
+
+
+def deterministic_security_findings(files):
+    findings = []
+    for name, source in files.items():
+        if not isinstance(source, str):
+            continue
+        try:
+            assert_no_secrets(source)
+        except ValueError:
+            findings.append({
+                "severity": "critical", "confidence": "high", "file": name,
+                "evidence": "Secret-like credential pattern found in source.",
+                "impact": "Credential disclosure", "reproduction": "Secret scanner matched source content.",
+                "fix": "Remove the credential and rotate it at its issuing provider.", "retest": "not_run",
+            })
+        if name.endswith(".py"):
+            try:
+                tree = ast.parse(source, filename=name)
+            except SyntaxError as exc:
+                findings.append({
+                    "severity": "high", "confidence": "high", "file": name,
+                    "evidence": "Python syntax error at line " + str(exc.lineno),
+                    "impact": "The generated application cannot start.",
+                    "reproduction": "Compile the generated Python file.",
+                    "fix": "Correct the syntax error and rerun tests.", "retest": "not_run",
+                })
+                continue
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                function = node.func
+                call_name = function.id if isinstance(function, ast.Name) else (
+                    function.attr if isinstance(function, ast.Attribute) else ""
+                )
+                dangerous = call_name in ("eval", "exec", "system", "popen")
+                shell = any(
+                    keyword.arg == "shell" and isinstance(keyword.value, ast.Constant) and keyword.value.value is True
+                    for keyword in node.keywords
+                )
+                if dangerous or shell:
+                    findings.append({
+                        "severity": "high", "confidence": "medium", "file": name,
+                        "evidence": "Potentially dangerous execution call at line " + str(getattr(node, "lineno", 0)),
+                        "impact": "Untrusted input may execute commands or dynamic code.",
+                        "reproduction": "Inspect the call site and its input provenance.",
+                        "fix": "Remove dynamic execution or replace it with a fixed, validated operation.",
+                        "retest": "not_run",
+                    })
+        if EXTERNAL_API_PATTERN.search(source):
+            findings.append({
+                "severity": "medium", "confidence": "high", "file": name,
+                "evidence": "Outbound third-party API client pattern found.",
+                "impact": "Generated product contains an external integration outside the approved no-API scope.",
+                "reproduction": "Inspect matching request call in source.",
+                "fix": "Remove the integration and use local functionality or an explicitly approved future scope.",
+                "retest": "not_run",
+            })
+    return findings
+
+
 def write_files(folder, files):
     if not isinstance(files, list) or not 1 <= len(files) <= 25:
         raise ValueError("Builder must return between 1 and 25 files")
@@ -189,6 +257,8 @@ def write_files(folder, files):
         if len(content.encode("utf-8")) > 40_000:
             raise ValueError("Generated file exceeds 40 KB")
         assert_no_secrets(content)
+        if EXTERNAL_API_PATTERN.search(content):
+            raise ValueError("Generated project contains a third-party API integration; this scope is local-only")
         checked.append((safe_path(folder, f["path"]), content))
     # Validate the full batch before writing, then use atomic per-file replacement.
     for path, content in checked:
@@ -235,8 +305,14 @@ def security_review(brain, hid, folder):
         '"evidence":"","impact":"","reproduction":"","fix":"","retest":"not_run"}],"summary":""}.',
         {"idea": brain.get(hid, "idea"), "brief": brain.get(hid, "brief"), "files": read_files(folder), "agent_skill": skill_text("security")},
     )
-    findings = clean(res.get("findings", []), 1200)
-    brain.put(hid, "security_review", {"findings": findings, "summary": clean(res.get("summary", ""), 1200)})
+    model_findings = clean(res.get("findings", []), 1200)
+    deterministic = deterministic_security_findings(read_files(folder))
+    findings = deterministic + [x for x in model_findings if isinstance(x, dict)]
+    brain.put(hid, "security_review", {
+        "findings": findings,
+        "summary": clean(res.get("summary", ""), 1200),
+        "deterministic_checks": "completed",
+    })
     return findings
 
 
