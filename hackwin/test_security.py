@@ -27,6 +27,27 @@ class T(unittest.TestCase):
         with self.assertRaises(ValueError):
             assert_no_secrets("sk-ant-" + "a" * 30)
 
+    def test_permanent_ip_ban_after_five_failures(self):
+        b = Brain(":memory:")
+        for attempt in range(1, 5):
+            count, banned = b.record_login_failure("203.0.113.10")
+            self.assertEqual(count, attempt)
+            self.assertFalse(banned)
+            self.assertFalse(b.ip_banned("203.0.113.10"))
+        count, banned = b.record_login_failure("203.0.113.10")
+        self.assertEqual(count, 5)
+        self.assertTrue(banned)
+        self.assertTrue(b.ip_banned("203.0.113.10"))
+        self.assertEqual(b.record_login_failure("203.0.113.10")[0], 6)
+        self.assertTrue(b.ip_banned("203.0.113.10"))
+
+    def test_ip_bans_are_isolated_by_ip(self):
+        b = Brain(":memory:")
+        for _ in range(5):
+            b.record_login_failure("203.0.113.11")
+        self.assertTrue(b.ip_banned("203.0.113.11"))
+        self.assertFalse(b.ip_banned("203.0.113.12"))
+
     def test_changed_artifact_voids_approval(self):
         b = Brain(":memory:")
         b.approve("1", "idea", "A")
