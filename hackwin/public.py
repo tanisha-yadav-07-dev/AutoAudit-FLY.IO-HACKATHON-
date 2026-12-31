@@ -132,7 +132,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         print("public", self.command, urlparse(self.path).path, flush=True)
 
-    def headers(self, nonce):
+    def _send_security_headers(self, nonce):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -174,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
         page = PAGE.replace("__NONCE__", nonce)
         body = page.encode("utf-8")
         self.send_response(200)
-        self.headers(nonce)
+        self._send_security_headers(nonce)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
