@@ -8,7 +8,6 @@ import sqlite3
 import threading
 import time
 
-import agents
 import vault
 
 
@@ -82,6 +81,8 @@ class DiscoveryScheduler:
         try:
             if not self._provider_ready():
                 raise RuntimeError("No connected LLM provider")
+            import agents
+
             new_ids = agents.discover(self.brain)
             completed = time.time()
             status = {
