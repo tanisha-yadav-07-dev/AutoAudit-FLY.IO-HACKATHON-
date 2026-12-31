@@ -24,7 +24,28 @@ class Brain:
           CREATE TABLE IF NOT EXISTS facts(hid TEXT, key TEXT, val TEXT, PRIMARY KEY(hid,key));
           CREATE TABLE IF NOT EXISTS approvals(hid TEXT, gate TEXT, hash TEXT, at REAL, PRIMARY KEY(hid,gate));
           CREATE TABLE IF NOT EXISTS audit(at REAL, hid TEXT, event TEXT);
+          CREATE TABLE IF NOT EXISTS permanent_ip_bans(ip TEXT PRIMARY KEY, failures INTEGER NOT NULL, banned_at REAL NOT NULL);
         """)
+
+    def ip_banned(self, ip):
+        with self.lock:
+            row = self.db.execute("SELECT 1 FROM permanent_ip_bans WHERE ip=?", (ip,)).fetchone()
+        return row is not None
+
+    def record_login_failure(self, ip):
+        """Count failed authentication attempts for the lifetime of this database."""
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT INTO permanent_ip_bans(ip, failures, banned_at) VALUES(?, 1, 0) "
+                "ON CONFLICT(ip) DO UPDATE SET failures=failures+1", (ip,)
+            )
+            self.db.execute(
+                "UPDATE permanent_ip_bans SET banned_at=CASE WHEN failures>=5 AND banned_at=0 THEN ? ELSE banned_at END WHERE ip=?",
+                (time.time(), ip),
+            )
+            row = self.db.execute("SELECT failures, banned_at FROM permanent_ip_bans WHERE ip=?", (ip,)).fetchone()
+        return row[0], row[1] > 0
+
 
     def put(self, hid, key, val):
         with self.lock, self.db:
