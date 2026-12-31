@@ -1,5 +1,6 @@
 """Generate a scrypt hash without echoing the password."""
 from getpass import getpass
+
 from auth_security import hash_password
 
 
