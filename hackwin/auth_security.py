@@ -15,8 +15,8 @@ _MAX_PASSWORD_BYTES = 1024
 
 
 def hash_password(password):
-    if not isinstance(password, str) or len(password) < 16:
-        raise ValueError("Admin password must contain at least 16 characters")
+    if not isinstance(password, str) or len(password) < 24:
+        raise ValueError("Admin password must contain at least 24 characters")
     raw = password.encode("utf-8")
     if len(raw) > _MAX_PASSWORD_BYTES:
         raise ValueError("Admin password is too long")
