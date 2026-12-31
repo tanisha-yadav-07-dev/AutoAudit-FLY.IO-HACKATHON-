@@ -45,6 +45,24 @@ def verify_password(password, encoded):
         return False
 
 
+def valid_password_hash(encoded):
+    if not isinstance(encoded, str):
+        return False
+    try:
+        algorithm, n, r, p, salt_hex, digest_hex = encoded.split("$")
+        salt = bytes.fromhex(salt_hex)
+        digest = bytes.fromhex(digest_hex)
+        return (
+            algorithm == "scrypt"
+            and (int(n), int(r), int(p)) == (_SCRYPT_N, _SCRYPT_R, _SCRYPT_P)
+            and len(salt) == _SALT_BYTES
+            and len(digest) == _DK_BYTES
+        )
+    except (ValueError, TypeError):
+        return False
+
+
+
 class LoginRateLimiter:
     """Per-process sliding-window limiter; persistent lockout is enforced separately."""
     def __init__(self, max_attempts=10, window_seconds=60, max_keys=8192):
