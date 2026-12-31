@@ -470,7 +470,6 @@ class Handler(BaseHTTPRequestHandler):
                     "info": info,
                     "idea": brain.get(hid, "idea"),
                     "chat": brain.get(hid, "chat", []),
-                    "needs": brain.get(hid, "needs"),
                     "brief": brain.get(hid, "brief"),
                     "preview": preview_status(hid),
                     "qa": brain.get(hid, "qa"),
@@ -567,7 +566,6 @@ class Handler(BaseHTTPRequestHandler):
             if gate not in (
                 "register",
                 "idea",
-                "access",
                 "submit",
             ) or not hmac.compare_digest(str(data.get("phrase", "")), expected):
                 return self.send_json(
@@ -585,17 +583,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(
                         403, {"error": "Registration review and an idea are required"}
                     )
-            elif gate == "access":
-                artifact = brain.approval_artifact(hid, "access")
-                if brain.get(hid, "needs") is None or not brain.approved(
-                    hid, "idea", brain.approval_artifact(hid, "idea")
-                ):
-                    return self.send_json(
-                        403,
-                        {"error": "API requirements and an approved idea are required"},
-                    )
             else:
-                needs = brain.get(hid, "needs")
                 folder = os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
                 report = brain.get(hid, "qa")
                 if (
@@ -604,10 +592,6 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     or not brain.approved(
                         hid, "idea", brain.approval_artifact(hid, "idea")
-                    )
-                    or needs is None
-                    or not brain.approved(
-                        hid, "access", brain.approval_artifact(hid, "access")
                     )
                 ):
                     return self.send_json(
@@ -712,45 +696,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(
                     403, {"error": "Approve registration review first"}
                 )
-            if cmd == "needs":
-                if not brain.approved(
-                    hid, "idea", brain.approval_artifact(hid, "idea")
-                ):
-                    return self.send_json(403, {"error": "Approve the idea first"})
-                if not consume_ai_budget(s, 1):
-                    return self.send_json(
-                        429, {"error": "AI action budget reached for this hour"}
-                    )
-                needs = agents.requirements(brain, hid)
-                return self.send_json(200, {"message": json.dumps(needs, indent=2)})
             if cmd == "stop":
                 stop_preview(hid)
                 return self.send_json(200, {"message": "Test run stopped."})
             if cmd == "run":
-                needs = brain.get(hid, "needs")
                 if not brain.approved(
                     hid, "idea", brain.approval_artifact(hid, "idea")
                 ):
                     return self.send_json(403, {"error": "Approve the idea first"})
-                if needs is None or not brain.approved(
-                    hid, "access", brain.approval_artifact(hid, "access")
-                ):
-                    return self.send_json(
-                        403, {"error": "Approve the exact API requirements first"}
-                    )
-                missing = [
-                    n["provider"] for n in needs if n["provider"] not in vault.load()
-                ]
-                if missing:
-                    return self.send_json(
-                        403,
-                        {
-                            "error": "Connect required providers first: "
-                            + ", ".join(missing)
-                        },
-                    )
                 try:
-                    pid = start_preview(hid, needs)
+                    pid = start_preview(hid, [])
                 except (ValueError, RuntimeError) as exc:
                     return self.send_json(400, {"error": str(exc)})
                 return self.send_json(
@@ -773,27 +728,6 @@ class Handler(BaseHTTPRequestHandler):
                     hid, "idea", brain.approval_artifact(hid, "idea")
                 ):
                     return self.send_json(403, {"error": "Approve the idea first"})
-                needs = brain.get(hid, "needs")
-                if needs is None or not brain.approved(
-                    hid, "access", brain.approval_artifact(hid, "access")
-                ):
-                    return self.send_json(
-                        403,
-                        {
-                            "error": "Review and approve API needs through the CLI before building"
-                        },
-                    )
-                missing = [
-                    n["provider"] for n in needs if n["provider"] not in vault.load()
-                ]
-                if missing:
-                    return self.send_json(
-                        403,
-                        {
-                            "error": "Connect required providers through CLI: "
-                            + ", ".join(missing)
-                        },
-                    )
                 if not consume_ai_budget(s, 6):
                     return self.send_json(
                         429, {"error": "AI action budget reached for this hour"}
@@ -812,11 +746,9 @@ class Handler(BaseHTTPRequestHandler):
             if cmd == "qa":
                 if not brain.approved(
                     hid, "idea", brain.approval_artifact(hid, "idea")
-                ) or not brain.approved(
-                    hid, "access", brain.approval_artifact(hid, "access")
                 ):
                     return self.send_json(
-                        403, {"error": "Approve the current idea and exact API requirements before QA"}
+                        403, {"error": "Approve the current idea before QA"}
                     )
                 folder = os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
                 if not os.path.isfile(os.path.join(folder, "app.py")):
