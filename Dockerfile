@@ -1,33 +1,18 @@
 FROM python:3.11-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-# libatomic1 is required by Playwright's bundled Node.js driver on Debian slim.
-# util-linux provides setpriv for the isolated web-process privilege drop.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends passwd util-linux ca-certificates libatomic1 \
-    && rm -rf /var/lib/apt/lists/*
+# The public landing page is standard-library only. Do not install Playwright,
+# provider SDKs, database drivers, or copy legacy admin/agent modules here.
+RUN groupadd --system --gid 10001 web     && useradd --system --uid 10001 --gid web --no-create-home --shell /usr/sbin/nologin web
 
-COPY hackwin/requirements.txt ./requirements.txt
-RUN python -m pip install --no-cache-dir -r requirements.txt \
-    && python -m playwright install --with-deps chromium \
-    && rm -rf /var/lib/apt/lists/* /root/.cache/pip
+COPY --chown=web:web hackwin/public.py /app/public.py
 
-COPY hackwin/*.py ./
-COPY --chmod=755 hackwin/start.sh /usr/local/bin/start.sh
-
-# The startup script must begin as root to create protected runtime paths and
-# launch the isolated supervisor; the web application itself drops to pwuser.
-RUN groupadd --system pwuser \
-    && useradd --system --gid pwuser --create-home --shell /usr/sbin/nologin pwuser \
-    && chmod -R a-w /app \
-    && chmod 755 /usr/local/bin/start.sh
-
+USER 10001:10001
 ENV PORT=8080
 EXPOSE 8080
 
-ENTRYPOINT ["/usr/local/bin/start.sh"]
+CMD ["python", "-I", "-B", "/app/public.py"]
