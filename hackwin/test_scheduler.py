@@ -24,7 +24,7 @@ class DiscoverySchedulerTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"LLM": "openai"}),
             patch("scheduler.vault.load", return_value={"openai": {"key": "x"}}),
-            patch("scheduler.agents.discover", return_value=["a1b2c3d4"]) as discover,
+            patch("agents.discover", return_value=["a1b2c3d4"]) as discover,
         ):
             result = scheduler.run_now()
         self.assertEqual(result, ["a1b2c3d4"])
@@ -39,7 +39,7 @@ class DiscoverySchedulerTests(unittest.TestCase):
         scheduler = DiscoveryScheduler(brain)
         with (
             patch("scheduler.vault.load", return_value={}),
-            patch("scheduler.agents.discover") as discover,
+            patch("agents.discover") as discover,
             self.assertRaises(RuntimeError),
         ):
             scheduler.run_now()
