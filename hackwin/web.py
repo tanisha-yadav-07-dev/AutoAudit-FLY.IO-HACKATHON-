@@ -6,45 +6,55 @@ import ipaddress
 import json
 import os
 import secrets
-import socket
 import stat
 import threading
 import time
+import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
 import agents
-import broker
-import sprites_runtime
+import llm
+import orchestrator as orchestration
 import vault
+from auth_security import LoginRateLimiter, verify_shared_password
 from brain import Brain
 
 HOST = os.environ.get("HW_BIND", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8080"))
-PASSWORD = os.environ.get("HW_ADMIN_PASSWORD", "")
+APP_PASSWORD = os.environ.get("FLY_PASSWORD", "")
 SESSION_KEY = os.environ.get("HW_SESSION_KEY", "")
+TURNSTILE_SITE_KEY = os.environ.get("HW_TURNSTILE_SITE_KEY", "")
+TURNSTILE_SECRET_KEY = os.environ.get("HW_TURNSTILE_SECRET_KEY", "")
+VAULT_KEY = os.environ.get("VAULT_KEY", "")
 ALLOWED_HOSTS = {
     x.strip().lower()
     for x in os.environ.get("HW_ALLOWED_HOSTS", "").split(",")
     if x.strip()
 }
-CONFIGURED = len(PASSWORD) >= 16 and len(SESSION_KEY) >= 32 and bool(ALLOWED_HOSTS)
+CONFIGURED = (24 <= len(APP_PASSWORD.encode('utf-8')) <= 1024 and len(SESSION_KEY) >= 32 and len(TURNSTILE_SITE_KEY) >= 10 and len(TURNSTILE_SECRET_KEY) >= 20 and len(VAULT_KEY) >= 40 and bool(ALLOWED_HOSTS))
+if CONFIGURED:
+    try:
+        vault._fernet()
+    except RuntimeError:
+        CONFIGURED = False
 if not CONFIGURED:
     # Keep the HTTP service alive so Fly health checks and the browser receive
     # a clear setup page instead of a proxy 502. Authentication stays disabled.
     print(
-        "SECURITY CONFIGURATION REQUIRED: set HW_ADMIN_PASSWORD, HW_SESSION_KEY, "
-        "and HW_ALLOWED_HOSTS in Fly secrets. Authenticated routes remain disabled.",
+        "SECURITY CONFIGURATION REQUIRED: set FLY_PASSWORD, HW_SESSION_KEY, "
+        "HW_ALLOWED_HOSTS, HW_TURNSTILE_SITE_KEY, HW_TURNSTILE_SECRET_KEY, and VAULT_KEY "
+        "in Fly secrets. Authenticated routes remain disabled.",
         flush=True,
     )
 
 brain = Brain(os.environ.get("BRAIN_PATH", "brain.db"))
 sessions, failures = {}, {}
+login_rate_limiter = LoginRateLimiter(max_attempts=10, window_seconds=60)
 lock = threading.RLock()
-preview_lock = threading.RLock()
-gateway_servers = {}
-RUNNER_SOCKET = os.environ.get("RUNNER_SOCKET", "/run/hw-runner.sock")
+agent_orchestrator = orchestration.AgentOrchestrator(brain)
 TTL = 1800
 MAX_BODY = 16_384
 AI_BUDGET_PER_HOUR = 24
@@ -61,28 +71,160 @@ def consume_ai_budget(session, units):
     return True
 
 
-PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Hackathon Win · Control room</title><style>
-:root{font-family:Inter,ui-sans-serif,system-ui;color:#edf2f8;background:#090d14;font-synthesis:none}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% 0,#17243a 0,transparent 42%),#090d14;min-height:100vh}.wrap{max-width:1100px;margin:auto;padding:42px 22px}.top{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:38px}.brand{font-size:13px;letter-spacing:.22em;color:#aabbd0}.brand b{color:#fff}.muted{color:#8fa0b5}.project-button{display:block;width:100%;text-align:left;margin:7px 0}.login-panel{max-width:460px;margin:10vh auto}.separator{border:0;border-top:1px solid #273548;margin:22px 0}.gate-gap{margin-top:22px}.gate-small{margin-top:18px}.panel{background:#111925;border:1px solid #273548;border-radius:18px;padding:22px;margin:16px 0;box-shadow:0 18px 50px #0003}.hero{padding:30px}.eyebrow{color:#7dd3fc;font-size:11px;letter-spacing:.2em;text-transform:uppercase}h1{font-size:clamp(32px,5vw,52px);letter-spacing:-.04em;margin:12px 0}h2{font-size:18px;margin:0 0 12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{border:1px solid #4b789b;background:#17334a;color:#f3f8fc;padding:11px 15px;border-radius:10px;font-weight:650;cursor:pointer}.btn.secondary{background:#17212d;border-color:#344458}.btn.danger{background:#3a2028;border-color:#75404b}.btn:disabled{opacity:.5;cursor:wait}input,textarea,select{width:100%;background:#0b121c;border:1px solid #344458;border-radius:9px;padding:12px;color:#fff;margin:8px 0 14px}textarea{min-height:95px;resize:vertical}.actions{display:flex;gap:9px;flex-wrap:wrap}.item{border-top:1px solid #273548;padding:16px 0}.item:first-child{border:0}.status{font-size:12px;color:#9cc9df}.hidden{display:none}.notice{padding:12px;border-radius:10px;background:#18283a;color:#c4d7e8;margin:12px 0;white-space:pre-wrap}.pill{display:inline-block;border:1px solid #36546b;border-radius:20px;padding:3px 9px;font-size:11px;margin-right:6px}.gate{border-left:3px solid #e2b76c;padding-left:12px}.small{font-size:12px}.right{display:flex;gap:8px;align-items:center}@media(max-width:600px){.wrap{padding:22px 14px}.top{align-items:flex-start}.hero{padding:22px}}
-</style></head><body><main class="wrap"><header class="top"><div class="brand"><b>HACKATHON</b> / WIN CONTROL ROOM</div><div class="right"><span class="muted small">PRIVATE WORKSPACE</span><button class="btn secondary" id="logout" data-action="logout" hidden>Sign out</button></div></header><section id="login" class="panel login-panel"><div class="eyebrow">Restricted access</div><h2>Sign in to your workspace</h2><form id="loginForm"><label class="small muted" for="password">Admin password</label><input id="password" type="password" autocomplete="current-password" minlength="16" required><button class="btn" type="submit">Unlock workspace</button></form><div id="loginError" class="notice hidden"></div><p class="muted small">Access is limited to the configured project owner.</p></section><section id="app" class="hidden"><div class="panel hero"><div class="eyebrow">Agentic hackathon workflow</div><h1>Build with evidence.<br>Submit with control.</h1><p class="muted">Three explicit human approval gates. Agents can research and prepare; they cannot register, publish, or submit on your behalf.</p><div class="actions"><button class="btn" data-action="discover">Discover hackathons</button><button class="btn secondary" data-action="refresh">Refresh projects</button></div><div id="notice" class="notice hidden"></div></div><div class="grid"><section class="panel"><h2>Shared project state</h2><p class="muted small">Persisted hackathons, approvals and agent outputs.</p><div id="projects"></div></section><section class="panel"><h2>Connected providers</h2><p class="muted small">Only connection status is shown. Secret values remain server-side.</p><div id="providers"></div><div class="item"><label for="provider">Connect provider</label><select id="provider"><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option><option value="resend">Resend</option><option value="stripe">Stripe test mode</option><option value="supabase">Supabase</option></select><input id="supabaseUrl" type="url" placeholder="https://PROJECTREF.supabase.co" autocomplete="off" class="hidden"><input id="providerKey" type="password" placeholder="Paste provider key" autocomplete="off" spellcheck="false"><button class="btn secondary" data-action="connect">Encrypt and save key</button><p class="muted small">Key is sent over HTTPS, encrypted server-side, never returned to this page, and cleared from the input after the request.</p></div></section></div><section class="panel"><h2>Selected hackathon</h2><p id="selectedHint" class="muted">Choose a project from the left.</p><div id="detail" class="hidden"><div id="projectMeta"></div><div class="gate"><b>Gate 1 · Registration</b><p class="muted small">Review official rules and register on the host website yourself. Approval records your decision; it does not submit a registration.</p><button class="btn secondary" data-approve="register">Approve registration review</button></div><hr class="separator"><b>Idea coach</b><div id="chatlog" class="muted small"></div><textarea id="message" placeholder="Describe or refine your idea."></textarea><button class="btn" data-action="chat">Send to idea coach</button><div class="gate gate-gap"><b>Gate 2 · Idea</b><p class="muted small">Approve the current idea after reviewing the coach's critique.</p><button class="btn secondary" data-approve="idea">Approve idea</button></div><hr class="separator"><b>API requirement review</b><p class="muted small">The agent proposes minimal provider access. You must inspect each method and path.</p><button class="btn secondary" data-action="needs">Analyse API needs</button><div id="needs"></div><button class="btn secondary" data-approve="access">Approve proposed API access</button><div class="gate gate-small"><b>Build and quality checks</b><p class="muted small">The Tester uses a private Sprites 2 Playwright service, a fresh ephemeral fork, and returns screenshots plus test evidence. Code generation is not execution approval.</p><div class="actions"><button class="btn secondary" data-action="sprite-status">Check Sprites setup</button><button class="btn secondary" data-action="build">Build project</button><button class="btn secondary" data-action="run">Start isolated test run</button><button class="btn secondary" data-action="stop">Stop test run</button><button class="btn secondary" data-action="qa">Run QA</button><button class="btn secondary" data-action="package">Prepare submission pack</button><p id="previewStatus" class="muted small">Local preview stopped; remote QA not run.</p><div id="evidence" class="small"></div></div></div><div class="gate gate-small"><b>Gate 3 · Submission</b><p class="muted small">Final package approval only. You submit manually on the hackathon site.</p><button class="btn danger" data-approve="submit">Approve submission package</button></div></div></section></section></main><script>
-let csrf='',active='';
+PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Hackathon Win</title><style>
+:root{font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#1c2430;background:#fbfcfd;font-synthesis:none;--ink:#1d2733;--muted:#77818e;--line:#e6e9ed;--paper:#fff;--wash:#f5f7f8;--shadow:0 8px 28px rgba(24,38,54,.07)}
+*{box-sizing:border-box}html{min-height:100%;scroll-behavior:smooth}body{margin:0;min-height:100vh;background:#fbfcfd;color:var(--ink);overflow-x:hidden}button,input,textarea,select{font:inherit}.hidden{display:none!important}
+.wordfield{position:fixed;z-index:0;inset:54px 0 0;display:grid;grid-template-columns:repeat(34,minmax(0,1fr));grid-auto-rows:35px;align-content:start;overflow:hidden;pointer-events:none;opacity:.96;transition:opacity .8s ease,filter .8s ease;background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.1))}.wordfield.faded{opacity:.17;filter:blur(.25px)}.letter{display:grid;place-items:center;color:#9aa1a9;font-size:12px;font-weight:500;letter-spacing:.1em}.letter.word{position:relative;color:#293745;isolation:isolate}.letter.word:before{content:"";position:absolute;inset:5px -2px;border-radius:20px;border:1px solid var(--tone,#dce7ee);background:var(--fill,#edf3f6);z-index:-1}
+.topbar{height:54px;position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;padding:0 20px;background:rgba(255,255,255,.9);border-bottom:1px solid #edf0f2;backdrop-filter:blur(14px)}.top-left,.top-right{display:flex;align-items:center;gap:10px}.icon-btn{width:36px;height:36px;border:1px solid #e2e7eb;background:#fff;color:#56616d;border-radius:10px;display:grid;place-items:center;cursor:pointer}.icon-btn:hover{background:#f2f5f7;border-color:#cbd4dc}.icon-btn svg{width:18px;height:18px}.brand{font-size:11px;letter-spacing:.2em;font-weight:750;color:#65717d}.brand b{color:#24313d}.top-actions{display:flex;gap:7px;align-items:center}.wrap{position:relative;z-index:2;max-width:1180px;margin:auto;padding:36px 24px 72px}.login-panel{max-width:410px;margin:clamp(75px,17vh,180px) auto 0;padding:28px;background:rgba(255,255,255,.96);border:1px solid #e8ebef;border-radius:17px;box-shadow:0 16px 55px rgba(32,48,65,.1)}.eyebrow{font-size:10px;font-weight:750;letter-spacing:.19em;text-transform:uppercase;color:#84909b}.login-panel h2{font-size:22px;letter-spacing:-.035em;margin:9px 0 22px}.muted{color:var(--muted)}.small{font-size:12px}.login-panel input,.panel input,.panel textarea,.panel select{width:100%;background:#fff;border:1px solid #dfe4e8;border-radius:9px;padding:12px 13px;color:#1f2b36;margin:8px 0 14px;outline:none}.login-panel input:focus,.panel input:focus,.panel textarea:focus,.panel select:focus{border-color:#9eb6c7;box-shadow:0 0 0 3px #eaf1f5}.btn{border:1px solid #d4dce2;background:#263744;color:#fff;padding:10px 15px;border-radius:9px;font-weight:650;cursor:pointer;transition:transform .15s,background .15s}.btn:hover{background:#354a59;transform:translateY(-1px)}.btn.secondary{background:#fff;color:#344451;border-color:#dfe5e9}.btn.secondary:hover{background:#f4f7f8}.btn.danger{background:#7b3c46;border-color:#7b3c46}.btn:disabled{opacity:.5;cursor:wait}.login-panel .btn{width:100%;margin-top:5px}#turnstile-box{min-height:65px;margin:12px 0 4px;display:flex;align-items:center;justify-content:center}#turnstile-status{min-height:18px;margin:0 0 8px;text-align:center}.notice{padding:12px;border-radius:10px;background:#f2f5f6;color:#43525e;margin:12px 0;white-space:pre-wrap;border:1px solid #e5eaed}.pill{display:inline-block;border:1px solid #dce4e9;border-radius:20px;padding:3px 9px;font-size:10px;margin-right:6px;color:#63717c}.right{display:flex;gap:8px;align-items:center}.agent-stage{min-height:calc(100vh - 100px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:30px 0 48px}.agent-toast{position:relative;background:#fff9d9;border:1px solid #eee1a4;color:#6d6027;padding:9px 15px;border-radius:9px;font-size:12px;font-weight:600;box-shadow:0 5px 15px #6e602012;margin-bottom:16px;animation:toast-in .35s ease both}.agent-toast:after{content:"";position:absolute;left:50%;bottom:-7px;width:12px;height:12px;background:#fff9d9;border-right:1px solid #eee1a4;border-bottom:1px solid #eee1a4;transform:translateX(-50%) rotate(45deg)}.agent-toast.dismiss{animation:toast-out .3s ease forwards}@keyframes toast-in{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}@keyframes toast-out{to{opacity:0;transform:translateY(-7px)}}.agent-grid{width:min(100%,560px);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.agent-card{display:flex;align-items:center;gap:13px;min-height:74px;padding:13px 15px;background:rgba(255,255,255,.96);border:1px solid #e5e9ed;border-radius:12px;box-shadow:0 4px 15px rgba(33,49,63,.045);color:#26333e;cursor:pointer;transition:transform .18s,border-color .18s,box-shadow .18s;text-align:left}.agent-card:hover,.agent-card:focus-visible{transform:translateY(-2px);border-color:#c8d5de;box-shadow:0 10px 22px rgba(33,49,63,.09);outline:none}.agent-icon{width:38px;height:38px;flex:0 0 38px;display:grid;place-items:center;border-radius:11px;font-size:19px}.agent-copy{min-width:0;flex:1}.agent-name{font-size:13px;font-weight:700;display:block}.agent-meta{display:block;color:#89939d;font-size:10px;margin-top:4px}.agent-number{font-size:10px;color:#7b8791;white-space:nowrap}.agent-detail{width:min(100%,560px);margin-top:12px;padding:12px 15px;background:rgba(255,255,255,.92);border:1px solid #e8ecef;border-radius:10px;color:#65717b;font-size:12px;min-height:44px}.workspace-content{margin-top:18px}.panel{background:rgba(255,255,255,.97);border:1px solid #e7ebee;border-radius:15px;padding:21px;margin:14px 0;box-shadow:var(--shadow)}.hero{padding:26px}.hero h1{font-size:clamp(28px,4vw,44px);letter-spacing:-.045em;margin:9px 0}.hero p{max-width:690px;line-height:1.6}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.panel h2{font-size:17px;margin:0 0 11px}.project-button{display:block;width:100%;text-align:left;margin:7px 0}.actions{display:flex;gap:9px;flex-wrap:wrap}.item{border-top:1px solid #edf0f2;padding:14px 0}.item:first-child{border:0}.separator{border:0;border-top:1px solid #e9edf0;margin:20px 0}.gate{border-left:3px solid #dfc46a;padding-left:12px}.gate-gap{margin-top:20px}.gate-small{margin-top:16px}.drawer-scrim{position:fixed;inset:54px 0 0;background:#17212b33;z-index:29;opacity:0;pointer-events:none;transition:opacity .2s}.drawer-scrim.open{opacity:1;pointer-events:auto}.drawer{position:fixed;z-index:30;top:54px;bottom:0;left:0;width:min(300px,84vw);background:#fff;border-right:1px solid #e5e9ed;box-shadow:15px 0 40px #1d2a371a;transform:translateX(-105%);transition:transform .25s ease;padding:22px}.drawer.open{transform:translateX(0)}.drawer h2{font-size:15px}.drawer p{font-size:12px;line-height:1.6;color:#78838d}.drawer .btn{width:100%;margin:5px 0;text-align:left}.drawer-foot{position:absolute;bottom:20px;left:22px;right:22px;color:#98a1a9;font-size:10px}
+@media(max-width:680px){.topbar{padding:0 12px}.brand{font-size:9px;letter-spacing:.12em}.wrap{padding:22px 13px 50px}.wordfield{grid-template-columns:repeat(22,minmax(0,1fr));grid-auto-rows:31px}.agent-stage{min-height:calc(100vh - 70px);padding:18px 0 30px}.agent-grid{grid-template-columns:1fr;max-width:390px;gap:8px}.agent-card{min-height:64px}.agent-detail{max-width:390px}.login-panel{margin:clamp(65px,13vh,130px) auto 0;padding:23px}.panel{padding:17px}.hero{padding:20px}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+:root.dark{color-scheme:dark;background:#10171e;color:#edf2f5}:root.dark body{background:#10171e;color:#edf2f5}:root.dark .topbar,:root.dark .drawer,:root.dark .login-panel,:root.dark .panel,:root.dark .agent-card,:root.dark .agent-detail{background:rgba(23,33,42,.97);color:#edf2f5;border-color:#33414c}:root.dark .icon-btn,:root.dark .btn.secondary,:root.dark .login-panel input,:root.dark .panel input,:root.dark .panel textarea,:root.dark .panel select{background:#17232d;color:#edf2f5;border-color:#3b4b57}:root.dark .agent-toast{background:#3c3824;color:#f4e8a9;border-color:#655a32}:root.dark .agent-toast:after{background:#3c3824;border-color:#655a32}:root.dark .letter{color:#7f8a94}:root.dark .letter.word{color:#d4dde4}
+.public-hero{position:relative;z-index:2;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(320px,.8fr);gap:28px;align-items:center;max-width:1080px;margin:clamp(32px,8vh,88px) auto 60px}.puzzle-panel{padding:28px;background:rgba(255,255,255,.88);border:1px solid #e8edf0;border-radius:18px;box-shadow:0 14px 48px rgba(32,48,65,.07)}.puzzle-panel h1,.agent-heading h1,.model-setup h1{font-size:clamp(28px,4vw,42px);letter-spacing:-.045em;line-height:1.08;margin:9px 0 12px}.puzzle-panel>p{line-height:1.55}.puzzle-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;margin:20px 0 14px;max-width:620px}.puzzle-cell{aspect-ratio:1;border:1px solid #edf0f2;background:#fbfcfd;border-radius:7px;color:#65717d;font-size:clamp(10px,1.2vw,14px);font-weight:650;cursor:pointer;min-width:0;padding:0}.puzzle-cell:hover,.puzzle-cell:focus-visible{outline:2px solid #b9cbd8;outline-offset:1px;background:#f2f7fa}.puzzle-cell.selected{background:#e9f1f7;border-color:#b6cad8;color:#314b5d}.puzzle-cell.found{background:#e8f5ef;border-color:#b8ddca;color:#347454}.puzzle-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.puzzle-words{display:flex;gap:6px;flex-wrap:wrap}.puzzle-word{padding:5px 8px;border:1px solid #e5e9ed;border-radius:20px;color:#71808b;font-size:10px;letter-spacing:.08em}.puzzle-word.found{background:#edf7f1;border-color:#cde6d7;color:#4c8665;text-decoration:line-through}.login-panel{margin:0;max-width:none}.agent-heading{text-align:center;margin-bottom:22px}.agent-heading h1{font-size:clamp(25px,3vw,34px)}.agent-grid{width:min(100%,900px);grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}.agent-card{position:relative;min-height:106px;padding:16px;flex-wrap:wrap}.agent-card .agent-copy{flex-basis:calc(100% - 64px)}.agent-card .agent-number{position:absolute;right:14px;top:14px}.agent-state{margin-left:51px;color:#8a969f;font-size:9px;letter-spacing:.1em}.agent-state[data-state="running"]{color:#a4772e}.agent-state[data-state="failed"],.agent-state[data-state="blocked"]{color:#b64d5d}.agent-state[data-state="completed"]{color:#438866}.agent-workspace{max-width:900px;margin:8px auto 20px}.workspace-title{display:flex;align-items:center;justify-content:space-between;gap:16px}.workspace-title h2{font-size:22px;margin:5px 0}.agent-workspace-body{margin-top:16px}.model-setup{max-width:650px;margin:40px auto}.model-setup input{width:100%;background:#fff;border:1px solid #dfe4e8;border-radius:9px;padding:13px;color:#1f2b36;margin:8px 0 14px}.model-setup .btn{min-width:220px}.agent-timeline-item{display:grid;grid-template-columns:12px minmax(0,1fr);gap:10px;padding:9px 0;border-bottom:1px solid #eef1f3;font-size:12px}.agent-timeline-dot{width:8px;height:8px;border-radius:50%;background:#cbd3d9;margin-top:5px}.agent-timeline-item[data-state="running"] .agent-timeline-dot{background:#d3a24b}.agent-timeline-item[data-state="completed"] .agent-timeline-dot{background:#63a47d}.agent-timeline-item[data-state="failed"],.agent-timeline-item[data-state="blocked"] .agent-timeline-dot{background:#c76d79}.agent-timeline-detail{color:#7b8791;font-size:11px;margin-top:3px;line-height:1.45}.project-evidence{font-size:11px;line-height:1.55;color:#697681}.project-evidence a{color:#4d7188}.agent-workspace .btn{margin:6px 6px 6px 0}.agent-workspace textarea{width:100%;min-height:90px}.agent-workspace .status-line{padding:10px 12px;background:#f5f7f8;border-radius:8px;color:#5f6c76;font-size:12px}.public-hero .login-panel h2{font-size:22px}@media(max-width:800px){.public-hero{grid-template-columns:1fr;max-width:620px;margin:25px auto 45px}.agent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.login-panel{max-width:620px}}@media(max-width:520px){.public-hero{margin:16px auto 30px;gap:14px}.puzzle-panel{padding:18px}.puzzle-grid{gap:2px}.puzzle-cell{border-radius:4px}.agent-grid{grid-template-columns:1fr;max-width:420px}.agent-card{min-height:78px}.agent-card .agent-copy{flex-basis:auto}.agent-state{margin-left:51px}.agent-stage{padding:22px 0}.workspace-title{align-items:flex-start}}</style></head><body><div id="wordfield" class="wordfield" aria-hidden="true"></div><header class="topbar"><div class="top-left"><button class="icon-btn" id="drawerToggle" aria-label="Open sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M9 4v16"/></svg></button><div class="brand"><b>HACKATHON</b> / WIN</div></div><div class="top-right"><div class="top-actions"><button class="icon-btn" id="themeToggle" aria-label="Switch theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></button><button class="icon-btn" id="moonToggle" aria-label="Toggle dark mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M20.2 15.1A8.3 8.3 0 0 1 8.9 3.8 8.5 8.5 0 1 0 20.2 15.1Z"/></svg></button></div><button class="btn secondary" id="logout" data-action="logout" hidden>Sign out</button></div></header><div class="drawer-scrim" id="drawerScrim"></div><aside class="drawer" id="drawer" aria-label="Navigation"><h2>Hackathon Win</h2><p>Your agent workspace. Choose an area to continue.</p><button class="btn secondary" data-scroll="agent-stage">Six agents</button><button class="btn secondary" data-scroll="workspace-content">Workspace</button><div class="drawer-foot">Owner workspace · human approvals required</div></aside><main class="wrap">
+<section id="publicHero" class="public-hero">
+  <div class="puzzle-panel">
+    <div class="eyebrow">THE HACKATHON CHALLENGE</div>
+    <h1>Find the words.<br>Build the win.</h1>
+    <p class="muted">Select a starting letter, then an ending letter. Find the six words hidden in the grid.</p>
+    <div id="puzzleGrid" class="puzzle-grid" role="group" aria-label="Interactive hackathon word search"></div>
+    <div class="puzzle-footer"><div id="puzzleWords" class="puzzle-words" aria-label="Words to find"></div><p id="puzzleStatus" class="muted small" role="status">Select a word in a straight line.</p></div>
+  </div>
+  <section id="login" class="login-panel">
+    <div class="eyebrow">Cloudflare-verified access</div>
+    <h2>Enter the workspace</h2>
+    <form id="loginForm">
+      <div id="turnstile-box" aria-label="Cloudflare security verification"></div>
+      <p id="turnstile-status" class="muted small" role="status">Complete Cloudflare verification to unlock sign-in.</p>
+      <label class="small muted" for="password">Application access password</label>
+      <input id="password" type="password" autocomplete="current-password" minlength="24" required disabled>
+      <label class="hidden" for="website">Leave blank</label>
+      <input class="hidden" id="website" name="website" type="text" tabindex="-1" autocomplete="off">
+      <button class="btn" id="loginSubmit" type="submit" disabled>Continue to agents</button>
+    </form>
+    <div id="loginError" class="notice hidden"></div>
+    <p class="muted small">The application password grants browser access only. It does not grant Fly.io, repository, or infrastructure access.</p>
+  </section>
+</section>
+<section id="app" class="hidden">
+  <section id="modelSetup" class="panel model-setup hidden">
+    <div class="eyebrow">ONE-TIME AGENT SETUP</div>
+    <h1>Connect the brain.</h1>
+    <p class="muted">Enter one AI API key. Hackathon Win detects the provider, verifies access to a supported model, and stores the key encrypted on the server. It is never saved in this browser or passed to generated projects.</p>
+    <form id="modelKeyForm">
+      <label class="small muted" for="modelApiKey">Your AI API key</label>
+      <input id="modelApiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste one OpenAI, Anthropic, or Gemini API key" minlength="20" maxlength="4096" required>
+      <div class="actions"><button class="btn" id="saveModelKey" type="submit">Verify and set up agents</button></div>
+    </form>
+    <p id="modelKeyStatus" class="muted small" role="status">No model key is configured.</p>
+    <p class="muted small">Model usage and web-search charges, if any, are billed by your AI provider. Never paste this key into chat or a project repository.</p>
+  </section>
+  <section class="agent-stage" id="agent-stage">
+    <div id="agentToast" class="agent-toast hidden" role="status">!! Set up your agents as champions!</div>
+    <div class="agent-heading"><div class="eyebrow">YOUR SIX-AGENT TEAM</div><h1>One goal. Six specialists.</h1><p class="muted small">Select an agent to open its dedicated workspace. Execution status comes from real orchestration events.</p></div>
+    <div class="agent-grid" aria-label="Six agents">
+      <button class="agent-card" data-agent="Discovery"><span class="agent-icon" style="background:#eaf1ff;color:#6288d6">⌕</span><span class="agent-copy"><span class="agent-name">Discovery</span><span class="agent-meta">Find eligible hackathons</span></span><span class="agent-number">01</span><span class="agent-state" data-agent-state="Discovery">READY</span></button>
+      <button class="agent-card" data-agent="Idea Conceiver"><span class="agent-icon" style="background:#f4eaff;color:#a36cc5">✦</span><span class="agent-copy"><span class="agent-name">Idea Conceiver</span><span class="agent-meta">Challenge and shape the idea</span></span><span class="agent-number">02</span><span class="agent-state" data-agent-state="Idea Conceiver">READY</span></button>
+      <button class="agent-card" data-agent="Builder"><span class="agent-icon" style="background:#fff0df;color:#d5964b">⚒</span><span class="agent-copy"><span class="agent-name">Builder</span><span class="agent-meta">Build the approved concept</span></span><span class="agent-number">03</span><span class="agent-state" data-agent-state="Builder">READY</span></button>
+      <button class="agent-card" data-agent="Security &amp; Engineering Quality"><span class="agent-icon" style="background:#ffecef;color:#d87587">♢</span><span class="agent-copy"><span class="agent-name">Security &amp; Engineering Quality</span><span class="agent-meta">Inspect code and agent controls</span></span><span class="agent-number">04</span><span class="agent-state" data-agent-state="Security &amp; Engineering Quality">READY</span></button>
+      <button class="agent-card" data-agent="UI &amp; Tests"><span class="agent-icon" style="background:#eeedff;color:#8278d1">▦</span><span class="agent-copy"><span class="agent-name">UI &amp; Tests</span><span class="agent-meta">Playwright on three viewports</span></span><span class="agent-number">05</span><span class="agent-state" data-agent-state="UI &amp; Tests">READY</span></button>
+      <button class="agent-card" data-agent="Submission &amp; Delivery"><span class="agent-icon" style="background:#e8f7ef;color:#5aaf83">↗</span><span class="agent-copy"><span class="agent-name">Submission &amp; Delivery</span><span class="agent-meta">Prepare verified deliverables</span></span><span class="agent-number">06</span><span class="agent-state" data-agent-state="Submission &amp; Delivery">READY</span></button>
+    </div>
+    <div id="agentDetail" class="agent-detail">Select an agent to open its workspace.</div>
+  </section>
+  <section id="agentWorkspace" class="panel agent-workspace hidden">
+    <div class="workspace-title"><div><div class="eyebrow" id="agentEyebrow">AGENT WORKSPACE</div><h2 id="agentWorkspaceTitle">Discovery</h2></div><button class="btn secondary" id="closeAgentWorkspace" type="button">Close</button></div>
+    <p id="agentWorkspaceDescription" class="muted"></p>
+    <div id="agentWorkspaceBody"></div>
+  </section>
+  <section class="workspace-content" id="workspace-content">
+    <div class="panel hero">
+      <div class="eyebrow">LIVE ORCHESTRATION</div>
+      <h1>Agents work in sequence.<br>Evidence decides what ships.</h1>
+      <p class="muted">Discovery runs every three hours. Builder, Security, Playwright, and Submission run as one bounded pipeline after the required human approvals.</p>
+      <div class="actions"><button class="btn" data-action="discover">Run Discovery now</button><button class="btn secondary" data-action="refresh">Refresh activity</button><button class="btn secondary" data-action="change-key">Change AI key</button></div>
+      <p id="scheduleStatus" class="muted small">Discovery schedule will appear after model setup.</p>
+      <div id="notice" class="notice hidden" role="status"></div>
+    </div>
+    <div class="grid">
+      <section class="panel"><h2>Discovered hackathons</h2><p class="muted small">Official links and eligibility evidence. Unknown means not verified.</p><div id="projects"></div></section>
+      <section class="panel"><h2>Agent activity</h2><p class="muted small">Live states and execution notes; not simulated progress.</p><div id="agentTimeline"></div></section>
+    </div>
+    <section class="panel"><h2>Selected hackathon</h2><p id="selectedHint" class="muted">Choose a discovered hackathon to open its project workspace.</p>
+      <div id="detail" class="hidden">
+        <div id="projectMeta"></div>
+        <div class="gate"><b>Gate 1 · Registration review</b><p class="muted small">Review the official eligibility rules and register yourself on the event website. The agent never submits registration.</p><button class="btn secondary" data-approve="register">Approve registration review</button></div>
+        <hr class="separator">
+        <b>Idea Conceiver</b><div id="chatlog" class="muted small"></div>
+        <textarea id="message" placeholder="Describe your idea, intended user, and what it must do."></textarea>
+        <button class="btn" data-action="chat">Discuss and refine idea</button>
+        <div class="gate gate-gap"><b>Gate 2 · Approve concept</b><p class="muted small">The Builder cannot start until you approve the current idea.</p><button class="btn secondary" data-approve="idea">Approve idea</button></div>
+        <div class="gate gate-small"><b>Run the six-agent orchestra</b><p class="muted small">Builder → Security &amp; Engineering Quality → Playwright UI &amp; Tests → Submission &amp; Delivery. One bounded repair pass is allowed. Unresolved security findings or failed tests block packaging.</p><button class="btn" data-action="build">Start six-agent run</button><p id="agentRunStatus" class="muted small">Waiting for an approved concept.</p><div id="evidence" class="small"></div></div>
+        <div class="gate gate-small"><b>Gate 3 · Submission</b><p class="muted small">Review the final package and test evidence. You submit manually on the hackathon website.</p><button class="btn danger" data-approve="submit">Approve submission package</button></div>
+      </div>
+    </section>
+  </section>
+</section>
+</main><script>
 const $=id=>document.getElementById(id);
-async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:body?JSON.stringify(body):undefined,credentials:'same-origin'});let j={};try{j=await r.json()}catch{}if(r.status===401&&path!=='/auth/login'){showLogin();throw Error('Session expired')}if(!r.ok)throw Error(j.error||'Request failed');return j}
-function note(s){$('notice').textContent=s;$('notice').classList.remove('hidden')}
-function showLogin(){$('login').classList.remove('hidden');$('app').classList.add('hidden');$('logout').hidden=true}
-function showApp(c){csrf=c;$('login').classList.add('hidden');$('app').classList.remove('hidden');$('logout').hidden=false;refresh()}
-$('loginForm').onsubmit=async e=>{e.preventDefault();try{const j=await api('/auth/login',{password:$('password').value});$('password').value='';$('loginError').classList.add('hidden');showApp(j.csrf)}catch(x){$('loginError').textContent=x.message;$('loginError').classList.remove('hidden')}};
-async function logout(){try{await api('/auth/logout',{})}finally{csrf='';showLogin()}}
-async function refresh(){try{const j=await api('/api/state');$('projects').innerHTML='';j.projects.forEach(p=>{const b=document.createElement('button');b.className='btn secondary project-button';b.textContent=p.name+' · '+p.id;b.onclick=()=>select(p.id);$('projects').append(b)});$('providers').innerHTML=j.providers.map(p=>'<div class="item">'+p.name+' <span class="pill">'+(p.connected?'CONNECTED':'NOT CONNECTED')+'</span></div>').join('');if(active)await select(active)}catch(e){note(e.message)}}
-async function select(id){active=id;const j=await api('/api/project/'+id);$('detail').classList.remove('hidden');$('selectedHint').textContent='';$('projectMeta').innerHTML='<h2>'+esc(j.info.name)+'</h2><p class="muted small">'+esc(j.info.deadline||'Deadline unverified')+' · '+esc(j.info.eligible||'unverified')+'</p><p><a target="_blank" rel="noopener noreferrer" href="'+esc(j.info.url)+'">Open official hackathon page</a></p><p class="muted small">Idea: '+esc(j.idea||'Not recorded yet')+'</p>';const c=j.chat||[];$('chatlog').textContent=c.map(x=>(x.student?'You: '+x.student:'Coach: '+x.coach)).join('\n');$('previewStatus').textContent='Local preview: '+(j.preview||'stopped')+' · remote QA: '+(j.qa?(j.qa.fails&&j.qa.fails.length?'failed':'passed'):'not run');$('evidence').textContent='';if(j.qa&&j.qa.evidence_sha256){const a=document.createElement('a');a.href='/api/evidence/'+encodeURIComponent(id);a.textContent='Download verified Playwright screenshots';a.rel='noopener';$('evidence').append(a)}$('needs').textContent=(j.brief?'Host research: '+JSON.stringify(j.brief,null,2)+'\n\n':'')+(j.needs?'Proposed API access: '+JSON.stringify(j.needs,null,2):'No API access plan proposed.')}
+let csrf='',active='',turnstileToken='',loginRenderedAt=Date.now(),toastShown=false,firstCell=null,discoveryEvents=[],discoveryProfile={};
+const AGENT_INFO={
+"Discovery":{title:"Discovery",desc:"Find hackathons that match the configured criteria. Official rules, deadlines, eligibility evidence, and unknowns are stored with each result.",body:'<form id="discoveryProfileForm"><label class="small muted" for="discCountry">Country / region</label><input id="discCountry" maxlength="80" value="India" required><label class="small muted" for="discAge">Age eligibility</label><select id="discAge"><option value="unknown">Do not disclose / unknown</option><option value="under18">Under 18</option><option value="18plus">18 or older</option></select><label class="small muted" for="discStudent">Student status</label><select id="discStudent"><option value="unknown">Unknown / do not specify</option><option value="school">School student</option><option value="college">College student</option><option value="non_student">Not a student</option></select><label class="small muted" for="discParticipation">Participation</label><select id="discParticipation"><option value="online_or_india">Online or in-person in India</option><option value="online">Online only</option><option value="in_person">In-person only</option><option value="both">Any location</option></select><label class="small muted" for="discFee">Entry fee</label><select id="discFee"><option value="free_only">Free entry only</option><option value="any">Any fee (show the amount)</option></select><label class="small muted" for="discInterests">Skills and interests (comma-separated)</label><input id="discInterests" maxlength="480" value="UI/UX, AI agents, automation, full stack"><button class="btn secondary" type="submit">Save Discovery criteria</button></form><div class="status-line">Scheduled every three hours after model setup. Search results are deduplicated; official eligibility still requires owner verification.</div><button class="btn" data-action="discover">Run Discovery now</button>'},
+"Idea Conceiver":{title:"Idea Conceiver",desc:"Research judging criteria and past winners, challenge assumptions, and turn your idea into an approved build specification.",body:'<div class="status-line">Select a hackathon below, review its rules, then use the Idea Conceiver conversation to shape your concept. Builder remains blocked until you approve the concept.</div><button class="btn secondary" data-scroll="workspace-content">Open selected hackathon</button>'},
+"Builder":{title:"Builder",desc:"Generate the approved project source in a bounded workspace. The Builder does not receive your model key or infrastructure secrets in generated files.",body:'<div class="status-line">Builder runs after Gate 1 and Gate 2. It creates source files, then hands them to the independent Security and Playwright agents.</div><button class="btn" data-action="build">Start six-agent run</button><p class="muted small">Select a hackathon and approve its concept first.</p>'},
+"Security & Engineering Quality":{title:"Security & Engineering Quality",desc:"Independently inspect generated code, secret handling, injection risks, unsafe execution, permissions, dependencies, and orchestration boundaries.",body:'<div class="status-line">This agent runs after Builder and again after any bounded repair. Unresolved medium, high, or critical findings block packaging. An LLM review is not a security certification.</div><div id="securitySummary" class="project-evidence">Select a project to see the latest findings.</div>'},
+"UI & Tests":{title:"UI & Tests",desc:"Run the real Playwright Tester against the exact source digest at mobile, tablet, and desktop sizes.",body:'<div class="status-line">Mobile 375×812 · Tablet 768×1024 · Desktop 1440×900. The Tester captures screenshots, browser errors, overflow checks, and test failures. Missing Tester infrastructure means blocked, never passed.</div><button class="btn secondary" data-action="build">Start the orchestrated test pipeline</button>'},
+"Submission & Delivery":{title:"Submission & Delivery",desc:"Prepare the source summary, demo plan, screenshots, test evidence, security findings, and competition-specific submission copy.",body:'<div class="status-line">This agent runs only after security review and Playwright pass. You review the package and submit manually; no registration or final submission is automated.</div><button class="btn secondary" data-scroll="workspace-content">Review project and approvals</button>'}
+};
+function buildWordfield(){const root=$('wordfield');if(!root)return;const rows=17,cols=34,words=['DISCOVER','INNOVATE','BUILD','CODE','PLAN','DEVELOP','TEST','FLOW','CREATE','LAUNCH','BRAIN','SEARCH','SECURE','DESIGN','SOLVE','PROCESS'];const tones=[['#dce8f1','#eef4f8'],['#d8ece5','#eef7f3'],['#eadff0','#f7f0fa'],['#f0dfd5','#fbf3ee']];const cells=Array.from({length:rows*cols},(_,i)=>({ch:'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[(i*17+Math.floor(i/cols)*7+11)%26],word:false,tone:0}));let row=2;for(let w=0;w<words.length;w++){const word=words[w],col=(w*7+3)%(cols-word.length-1),r=(row+w*3)%rows;for(let k=0;k<word.length;k++){const cell=cells[r*cols+col+k];cell.ch=word[k];cell.word=true;cell.tone=w%tones.length}}root.replaceChildren();cells.forEach(cell=>{const el=document.createElement('span');el.className='letter'+(cell.word?' word':'');el.textContent=cell.ch;if(cell.word){el.style.setProperty('--tone',tones[cell.tone][0]);el.style.setProperty('--fill',tones[cell.tone][1])}root.append(el)})}
+function buildPuzzle(){const words=["DISCOVERY","IDEA","BUILDER","SECURITY","PLAYWRIGHT","ORCHESTRA"];const grid=Array.from({length:12},(_,r)=>Array.from({length:12},(_,col)=>"ABCDEFGHIJKLMNOPQRSTUVWXYZ"[(r*19+col*13+r*col+7)%26]));const placements=[{w:words[0],r:0,c:1},{w:words[1],r:2,c:4},{w:words[2],r:4,c:2},{w:words[3],r:6,c:1},{w:words[4],r:8,c:1},{w:words[5],r:10,c:2}];placements.forEach(p=>[...p.w].forEach((ch,i)=>grid[p.r][p.c+i]=ch));const root=$('puzzleGrid');root.replaceChildren();grid.flat().forEach((ch,index)=>{const b=document.createElement('button');b.type='button';b.className='puzzle-cell';b.textContent=ch;b.dataset.index=String(index);b.setAttribute('aria-label','Row '+(Math.floor(index/12)+1)+', column '+(index%12+1)+', '+ch);b.addEventListener('click',()=>selectPuzzleCell(index));root.append(b)});$('puzzleWords').replaceChildren();words.forEach(w=>{const span=document.createElement('span');span.className='puzzle-word';span.dataset.word=w;span.textContent=w;$('puzzleWords').append(span)});window.__puzzleGrid=grid;window.__puzzleFound=new Set()}
+function selectPuzzleCell(index){const row=Math.floor(index/12),col=index%12;if(firstCell===null){firstCell=index;document.querySelectorAll('.puzzle-cell.selected').forEach(x=>x.classList.remove('selected'));$('puzzleGrid').querySelector('[data-index="'+index+'"]').classList.add('selected');$('puzzleStatus').textContent='Now select the last letter of that word.';return}const start=firstCell,sr=Math.floor(start/12),sc=start%12,dr=row-sr,dc=col-sc;if(start===index){firstCell=null;$('puzzleGrid').querySelector('[data-index="'+index+'"]').classList.remove('selected');$('puzzleStatus').textContent='Selection cleared.';return}if(!(dr===0||dc===0||Math.abs(dr)===Math.abs(dc))){firstCell=index;document.querySelectorAll('.puzzle-cell.selected').forEach(x=>x.classList.remove('selected'));$('puzzleGrid').querySelector('[data-index="'+index+'"]').classList.add('selected');$('puzzleStatus').textContent='Choose a straight line. Select the new starting letter.';return}const steps=Math.max(Math.abs(dr),Math.abs(dc)),rs=Math.sign(dr),cs=Math.sign(dc),indices=[];for(let i=0;i<=steps;i++)indices.push((sr+rs*i)*12+(sc+cs*i));const word=indices.map(i=>window.__puzzleGrid[Math.floor(i/12)][i%12]).join(''),reverse=[...word].reverse().join('');const match=[...$('puzzleWords').querySelectorAll('[data-word]')].find(x=>x.dataset.word===word||x.dataset.word===reverse);if(match&&!window.__puzzleFound.has(match.dataset.word)){window.__puzzleFound.add(match.dataset.word);match.classList.add('found');indices.forEach(i=>$('puzzleGrid').querySelector('[data-index="'+i+'"]').classList.add('found'));$('puzzleStatus').textContent='Found '+match.dataset.word+'. '+window.__puzzleFound.size+' of 6 words found.'}else{$('puzzleStatus').textContent=match?'That word is already found.':'Not a target word. Try another line.'}document.querySelectorAll('.puzzle-cell.selected').forEach(x=>x.classList.remove('selected'));firstCell=null;if(window.__puzzleFound.size===6)$('puzzleStatus').textContent='All six words found. Continue through Cloudflare verification to enter.'}
+let toastTimer=0;function showAgentToast(){const el=$('agentToast');if(!el)return;el.classList.remove('hidden','dismiss');clearTimeout(toastTimer);toastTimer=setTimeout(()=>{el.classList.add('dismiss');setTimeout(()=>el.classList.add('hidden'),320)},5000)}
+function toggleDrawer(open){const d=$('drawer'),s=$('drawerScrim'),b=$('drawerToggle');d.classList.toggle('open',open);s.classList.toggle('open',open);b.setAttribute('aria-expanded',String(open))}
+function setTheme(dark){document.documentElement.classList.toggle('dark',dark)}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-async function act(cmd){if(!active&&cmd!=='discover'&&cmd!=='sprite-status')return note('Select a hackathon first.');try{note('Working…');const j=await api('/api/action',{cmd,hid:active});note(j.message||'Completed.');await refresh()}catch(e){note(e.message)}}
-async function chat(){if(!active)return;try{const j=await api('/api/chat',{hid:active,message:$('message').value});$('message').value='';note(j.reply);await select(active)}catch(e){note(e.message)}}
-$('provider').addEventListener('change',()=>{$('supabaseUrl').classList.toggle('hidden',$('provider').value!=='supabase')});
-async function connectProvider(){const provider=$('provider').value;const key=$('providerKey').value;const host=provider==='supabase'?$('supabaseUrl').value:'';if(!key)return note('Enter the provider key first.');try{const j=await api('/api/provider/connect',{provider,key,host});note(j.message);await refresh()}catch(e){note(e.message)}finally{$('providerKey').value=''}}
-document.addEventListener('click',e=>{const a=e.target.closest('[data-action]');if(a){const k=a.dataset.action;if(k==='logout')logout();else if(k==='refresh')refresh();else if(k==='chat')chat();else if(k==='connect')connectProvider();else act(k);return}const g=e.target.closest('[data-approve]');if(g)approve(g.dataset.approve)});
+function note(s){$('notice').textContent=s;$('notice').classList.remove('hidden')}
+function showLogin(){turnstileToken='';$('password').value='';if(window.turnstile)window.turnstile.reset();$('publicHero').classList.remove('hidden');$('app').classList.add('hidden');$('logout').hidden=true;$('wordfield').classList.remove('faded')}
+function showApp(c){csrf=c;$('publicHero').classList.add('hidden');$('app').classList.remove('hidden');$('logout').hidden=false;$('wordfield').classList.add('faded');refresh()}
+async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:body?JSON.stringify(body):undefined,credentials:'same-origin'});let j={};try{j=await r.json()}catch{}if(r.status===401&&path!=='/auth/login'){showLogin();throw Error('Session expired')}if(!r.ok)throw Error(j.error||'Request failed');return j}
+function renderEvents(events){const root=$('agentTimeline');root.replaceChildren();const latest={};(events||[]).forEach(e=>{if(!latest[e.agent]||e.at>latest[e.agent].at)latest[e.agent]=e});document.querySelectorAll('[data-agent-state]').forEach(el=>{const event=latest[el.dataset.agentState];const state=event?event.state:'READY';el.textContent=state.toUpperCase();el.dataset.state=state});(events||[]).slice().reverse().slice(0,16).forEach(e=>{const item=document.createElement('div');item.className='agent-timeline-item';item.dataset.state=e.state;const dot=document.createElement('span');dot.className='agent-timeline-dot';const copy=document.createElement('div');const title=document.createElement('b');title.textContent=e.agent+' · '+e.state.toUpperCase();const detail=document.createElement('div');detail.className='agent-timeline-detail';detail.textContent=e.detail;copy.append(title,detail);item.append(dot,copy);root.append(item)});if(!root.childElementCount){const p=document.createElement('p');p.className='muted small';p.textContent='No agent runs yet.';root.append(p)}}
+function renderDiscoverySchedule(j){const el=$('scheduleStatus');if(!j.model_ready){el.textContent='Add your model API key to activate the three-hour Discovery schedule.';return}const next=Number(j.discovery_next_at||0);el.textContent=next?'Next scheduled Discovery check: '+new Date(next*1000).toLocaleString()+'. Runs every three hours.':'Discovery will start shortly and then repeat every three hours.'}
+function updateSetup(j){const ready=!!j.model_ready;$('modelSetup').classList.toggle('hidden',ready);$('agent-stage').classList.toggle('hidden',!ready);$('workspace-content').classList.toggle('hidden',!ready);if(ready){$('modelKeyStatus').textContent='Connected: '+(j.model_provider||'model provider')+' · '+(j.model_name||'model');if(!toastShown){showAgentToast();toastShown=true}}else{$('modelKeyStatus').textContent='No model key is configured. Add one key to activate the agents.'}}
+async function saveDiscoveryProfile(e){e.preventDefault();const payload={country:$('discCountry').value,age_band:$('discAge').value,student_status:$('discStudent').value,participation:$('discParticipation').value,fee_limit:$('discFee').value,interests:$('discInterests').value.split(',').map(x=>x.trim()).filter(Boolean)};try{const j=await api('/api/discovery-profile',payload);discoveryProfile=payload;note(j.message)}catch(err){note(err.message)}}
+function openAgent(name){const cfg=AGENT_INFO[name];if(!cfg)return;$('agentWorkspace').classList.remove('hidden');$('agentEyebrow').textContent='AGENT  /  '+name.toUpperCase();$('agentWorkspaceTitle').textContent=cfg.title;$('agentWorkspaceDescription').textContent=cfg.desc;$('agentWorkspaceBody').innerHTML=cfg.body;if(name==="Discovery")$('discoveryProfileForm')?.addEventListener('submit',saveDiscoveryProfile);if(name==="Discovery"){const p=discoveryProfile;$('discCountry').value=p.country||'India';$('discAge').value=p.age_band||'unknown';$('discStudent').value=p.student_status||'unknown';$('discParticipation').value=p.participation||'online_or_india';$('discFee').value=p.fee_limit||'free_only';$('discInterests').value=(p.interests||['UI/UX','AI agents','automation','full stack']).join(', ')}if(name==="Security & Engineering Quality"&&active){api('/api/project/'+active).then(j=>{const box=$('securitySummary');if(box)box.textContent=j.security_review?JSON.stringify(j.security_review,null,2):'No security review has run for this project yet.'}).catch(()=>{})}$('agentWorkspace').scrollIntoView({behavior:'smooth',block:'start'})}
+function renderDiscoveryEvents(j){discoveryEvents=j.discovery_events||[];renderEvents(discoveryEvents);renderDiscoverySchedule(j)}
+$('drawerToggle').addEventListener('click',()=>toggleDrawer(!$('drawer').classList.contains('open')));$('drawerScrim').addEventListener('click',()=>toggleDrawer(false));document.querySelectorAll('[data-scroll]').forEach(b=>b.addEventListener('click',()=>{toggleDrawer(false);$(b.dataset.scroll).scrollIntoView({behavior:'smooth'})}));$('themeToggle').addEventListener('click',()=>setTheme(!document.documentElement.classList.contains('dark')));$('moonToggle').addEventListener('click',()=>setTheme(!document.documentElement.classList.contains('dark')));document.querySelectorAll('[data-agent]').forEach(b=>b.addEventListener('click',()=>openAgent(b.dataset.agent)));$('closeAgentWorkspace').addEventListener('click',()=>$('agentWorkspace').classList.add('hidden'));buildWordfield();buildPuzzle();
+const tsScript=document.createElement('script');tsScript.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';tsScript.async=true;tsScript.defer=true;tsScript.onload=()=>{if(!window.turnstile){$('password').disabled=true;$('loginSubmit').disabled=true;$('turnstile-status').textContent='Cloudflare verification could not load. Check your connection or site configuration.';return}try{window.turnstile.render('turnstile-box',{sitekey:'__TURNSTILE_SITE_KEY__',action:'login',appearance:'always',size:'normal',callback:t=>{turnstileToken=t;$('password').disabled=false;$('loginSubmit').disabled=false;$('turnstile-status').textContent='Cloudflare verification complete. Enter your application password.'},'expired-callback':()=>{turnstileToken='';$('password').disabled=true;$('loginSubmit').disabled=true;$('turnstile-status').textContent='Verification expired. Complete it again.'},'error-callback':()=>{turnstileToken='';$('password').disabled=true;$('loginSubmit').disabled=true;$('turnstile-status').textContent='Cloudflare verification failed to load. Refresh and try again.'}})}catch(e){$('password').disabled=true;$('loginSubmit').disabled=true;$('turnstile-status').textContent='Cloudflare verification could not start. Refresh and try again.'}};tsScript.onerror=()=>{$('password').disabled=true;$('loginSubmit').disabled=true;$('turnstile-status').textContent='Cloudflare could not be reached. Check your connection and refresh.'};document.head.append(tsScript);
+$('loginForm').onsubmit=async e=>{e.preventDefault();try{if(!turnstileToken)throw Error('Complete Cloudflare verification first.');const password=$('password').value;const j=await api('/auth/login',{password,turnstile_token:turnstileToken,elapsed_ms:Date.now()-loginRenderedAt,website:$('website').value});turnstileToken='';if(window.turnstile)window.turnstile.reset();$('password').value='';$('loginError').classList.add('hidden');showApp(j.csrf)}catch(x){turnstileToken='';$('password').disabled=true;$('loginSubmit').disabled=true;if(window.turnstile)window.turnstile.reset();$('turnstile-status').textContent='Complete Cloudflare verification to try again.';$('password').value='';$('loginError').textContent=x.message;$('loginError').classList.remove('hidden')}};
+$('modelKeyForm').onsubmit=async e=>{e.preventDefault();const input=$('modelApiKey'),button=$('saveModelKey');let apiKey=input.value;input.value='';button.disabled=true;$('modelKeyStatus').textContent='Verifying key and checking model access…';try{const j=await api('/api/model-key',{api_key:apiKey});apiKey=null;$('modelKeyStatus').textContent=j.message+' Provider: '+j.provider+' · Model: '+j.model;await refresh()}catch(err){apiKey=null;$('modelKeyStatus').textContent=err.message}finally{input.value='';button.disabled=false}};
+async function logout(){try{await api('/auth/logout',{})}finally{csrf='';showLogin()}}
+async function refresh(){try{const j=await api('/api/state');discoveryProfile=j.discovery_profile||{};updateSetup(j);$('projects').replaceChildren();j.projects.forEach(p=>{const b=document.createElement('button');b.className='btn secondary project-button';b.textContent=p.name+' · '+p.id;b.onclick=()=>select(p.id);$('projects').append(b)});renderDiscoveryEvents(j);if(active)await select(active)}catch(e){note(e.message)}}
+async function select(id){active=id;const j=await api('/api/project/'+id);$('detail').classList.remove('hidden');$('selectedHint').textContent='';const info=j.info||{};$('projectMeta').innerHTML='<h2>'+esc(info.name)+'</h2><p class="muted small">'+esc(info.deadline||'Deadline unverified')+' · Eligibility: '+esc(info.eligible||'unknown')+' · Fee: '+esc(info.fee||'unknown')+'</p><p><a target="_blank" rel="noopener noreferrer" href="'+esc(info.url)+'">Open official hackathon page</a> · <a target="_blank" rel="noopener noreferrer" href="'+esc(info.rules_url||info.url)+'">Open rules</a></p><p class="muted small">Evidence: '+esc(info.eligibility_evidence||'Not available')+' · '+esc(info.evidence_status||'Owner verification required')+'</p><p class="muted small">Idea: '+esc(j.idea||'Not recorded yet')+'</p>';const chatlog=j.chat||[];$('chatlog').textContent=chatlog.map(x=>(x.student?'You: '+x.student:'Coach: '+x.coach)).join('\n');$('agentRunStatus').textContent=j.agent_job?'Agent run: '+j.agent_job.state+' · '+(j.agent_job.payload.summary||'Pipeline executing'):'Waiting for an agent run.';$('evidence').replaceChildren();if(j.qa&&j.qa.evidence_sha256){const a=document.createElement('a');a.href='/api/evidence/'+encodeURIComponent(id);a.textContent='Download verified Playwright screenshots';a.rel='noopener';$('evidence').append(a)}renderEvents([...discoveryEvents,...(j.agent_events||[])]);const security=$('securitySummary');if(security)security.textContent=j.security_review?JSON.stringify(j.security_review,null,2):'No security review yet.'}
+async function act(cmd){if(!active&&cmd!=='discover')return note('Select a hackathon first.');try{note('Starting '+cmd+'…');const j=await api('/api/action',{cmd,hid:active});note(j.message||'Accepted.');await refresh()}catch(e){note(e.message)}}
+async function chat(){if(!active)return note('Select a hackathon first.');const input=$('message');const message=input.value;input.value='';try{const j=await api('/api/chat',{hid:active,message});note(j.reply);await select(active)}catch(e){note(e.message);input.value=message}}
+document.addEventListener('click',e=>{const a=e.target.closest('[data-action]');if(a){const k=a.dataset.action;if(k==='logout')logout();else if(k==='refresh')refresh();else if(k==='chat')chat();else if(k==='change-key'){$('modelSetup').classList.remove('hidden');$('agent-stage').classList.add('hidden');$('workspace-content').classList.add('hidden');$('modelApiKey').focus()}else act(k);return}const g=e.target.closest('[data-approve]');if(g)approve(g.dataset.approve)});
 async function approve(gate){if(!active)return;const phrase=prompt('This records a human approval. Type APPROVE '+gate.toUpperCase()+' '+active+' to confirm.');if(phrase!=='APPROVE '+gate.toUpperCase()+' '+active)return note('Approval cancelled.');try{const j=await api('/api/approve',{hid:active,gate,phrase});note(j.message);await select(active)}catch(e){note(e.message)}}
 (async()=>{try{const j=await api('/auth/status');if(j.authenticated)showApp(j.csrf);else showLogin()}catch{showLogin()}})();
+setInterval(()=>{if(!$('app').classList.contains('hidden'))refresh()},5000);
 </script></body></html>"""
+
+
+def verify_turnstile(token, remote_ip=""):
+    """Verify Turnstile with Cloudflare; never trust browser callback alone."""
+    if not TURNSTILE_SECRET_KEY or not TURNSTILE_SITE_KEY:
+        return False
+    fields = {"secret": TURNSTILE_SECRET_KEY, "response": token}
+    try:
+        fields["remoteip"] = str(ipaddress.ip_address(remote_ip.strip()))
+    except (ValueError, AttributeError):
+        pass
+    request = urllib.request.Request("https://challenges.cloudflare.com/turnstile/v0/siteverify", data=urllib.parse.urlencode(fields).encode("ascii"), headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:  # nosec B310 -- request URL is the fixed Cloudflare HTTPS Siteverify endpoint above.
+            if response.status != 200:
+                return False
+            result = json.loads(response.read(8192))
+        return result.get("success") is True and result.get("hostname") in ALLOWED_HOSTS and result.get("action") == "login"
+    except (OSError, ValueError, json.JSONDecodeError):
+        return False
 
 
 def safe_hid(hid):
@@ -98,7 +240,18 @@ def session_cookie(token):
     return token + "." + sig
 
 
+def client_ip(handler):
+    forwarded_ip = handler.headers.get("Fly-Client-IP", "").strip()
+    try:
+        return str(ipaddress.ip_address(forwarded_ip))
+    except ValueError:
+        return str(ipaddress.ip_address(handler.client_address[0]))
+
+
 def valid_session(handler):
+    ip = client_ip(handler)
+    if brain.ip_banned(ip):
+        return None
     raw = handler.headers.get("Cookie", "")
     cookie_value = ""
     for part in raw.split(";"):
@@ -110,6 +263,7 @@ def valid_session(handler):
             SESSION_KEY.encode(), value.encode(), hashlib.sha256
         ).hexdigest()
         if not hmac.compare_digest(sig, expected):
+            brain.record_login_failure(ip)
             return None
         with lock:
             item = sessions.get(value)
@@ -120,86 +274,6 @@ def valid_session(handler):
             return item
     except (ValueError, AttributeError):
         return None
-
-
-def runner_call(action, hid, token=None):
-    request = {"action": action, "hid": hid}
-    if token is not None:
-        request["token"] = token
-    payload = json.dumps(request).encode() + b"\n"
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(15)
-        client.connect(RUNNER_SOCKET)
-        client.sendall(payload)
-        response = b""
-        while not response.endswith(b"\n") and len(response) <= 4096:
-            chunk = client.recv(4096)
-            if not chunk:
-                break
-            response += chunk
-    if len(response) > 4096 or not response:
-        raise RuntimeError("Isolated runner returned an invalid response")
-    result = json.loads(response)
-    if not result.get("ok"):
-        raise RuntimeError(result.get("error", "Isolated runner rejected the request"))
-    return result
-
-
-def preview_status(hid):
-    try:
-        status = runner_call("status", hid)["status"]
-    except (OSError, RuntimeError, ValueError, json.JSONDecodeError):
-        status = "unknown"
-    if status != "running":
-        with preview_lock:
-            server = gateway_servers.pop(hid, None)
-        if server:
-            server.shutdown()
-            server.server_close()
-    return status
-
-
-def stop_preview(hid):
-    try:
-        runner_call("stop", hid)
-    except (OSError, RuntimeError, ValueError, json.JSONDecodeError):
-        pass
-    with preview_lock:
-        server = gateway_servers.pop(hid, None)
-    if server:
-        server.shutdown()
-        server.server_close()
-    return True
-
-
-def stop_all_previews():
-    with preview_lock:
-        active = list(gateway_servers)
-    for hid in active:
-        stop_preview(hid)
-
-
-def start_preview(hid, needs):
-    folder = os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
-    app_file = os.path.join(folder, "app.py")
-    if os.path.islink(app_file) or not os.path.isfile(app_file):
-        raise ValueError("Generated project must contain a regular app.py entry point")
-    if preview_status(hid) == "running":
-        raise ValueError("Test run is already running")
-    token, server = broker.start(needs)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        result = runner_call("start", hid, token)
-    except (OSError, RuntimeError, ValueError, json.JSONDecodeError):
-        server.shutdown()
-        server.server_close()
-        raise RuntimeError(
-            "Isolated runner could not start the generated app"
-        ) from None
-    with preview_lock:
-        gateway_servers[hid] = server
-    return result["pid"]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -216,7 +290,7 @@ class Handler(BaseHTTPRequestHandler):
             self.log_date_time_string(),
         )
 
-    def send_json(self, code, obj, cookie=None, clear=False):
+    def send_json(self, code, obj, cookie=None, clear=False, retry_after=None):
         body = json.dumps(obj, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -227,6 +301,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Strict-Transport-Security", "max-age=31536000")
+        if retry_after is not None:
+            self.send_header("Retry-After", str(retry_after))
         self.send_header(
             "Content-Security-Policy",
             "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -269,9 +345,13 @@ class Handler(BaseHTTPRequestHandler):
                 b"border-radius:16px;padding:28px}h1{font-size:26px}p,li{color:#b7c5d5;line-height:1.6}"
                 b"code{color:#9bdcff}</style></head><body><main><h1>Workspace setup required</h1>"
                 b"<p>The web service is running, but secure sign-in is unavailable until the owner "
-                b"configures the required Fly.io secrets.</p><ul><li><code>HW_ADMIN_PASSWORD</code> "
-                b"(at least 16 characters)</li><li><code>HW_SESSION_KEY</code> (at least 32 characters)</li>"
-                b"<li><code>HW_ALLOWED_HOSTS</code> (hostname: <code>hack-win.fly.dev</code>)</li></ul>"
+                b"configures the required Fly.io secrets.</p><ul>"
+                b"<li><code>FLY_PASSWORD</code> (at least 24 characters; browser application access only)</li>"
+                b"<li><code>HW_SESSION_KEY</code> (at least 32 characters; server-only signing key)</li>"
+                b"<li><code>HW_ALLOWED_HOSTS</code> (must include <code>hack-win.fly.dev</code>)</li>"
+                b"<li><code>HW_TURNSTILE_SITE_KEY</code> (public site key)</li>"
+                b"<li><code>HW_TURNSTILE_SECRET_KEY</code> (server-only verification key)</li>"
+                b"<li><code>VAULT_KEY</code> (valid Fernet key; generated with Fernet.generate_key())</li></ul>"
                 b"<p>No default password or public setup route is enabled. The private workspace remains locked.</p>"
                 b"</main></body></html>"
             )
@@ -289,7 +369,7 @@ class Handler(BaseHTTPRequestHandler):
         nonce = secrets.token_urlsafe(18)
         page = PAGE.replace("<style>", f'<style nonce="{nonce}">').replace(
             "<script>", f'<script nonce="{nonce}">'
-        )
+        ).replace("__TURNSTILE_SITE_KEY__", TURNSTILE_SITE_KEY)
         body = page.encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -305,7 +385,7 @@ class Handler(BaseHTTPRequestHandler):
         )
         self.send_header(
             "Content-Security-Policy",
-            f"default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'nonce-{nonce}'; img-src 'self'; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests",
+            f"default-src 'self'; script-src 'self' 'nonce-{nonce}' https://challenges.cloudflare.com; style-src 'self' 'nonce-{nonce}'; img-src 'self'; connect-src 'self' https://challenges.cloudflare.com; object-src 'none'; frame-src https://challenges.cloudflare.com; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests",
         )
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -393,14 +473,21 @@ class Handler(BaseHTTPRequestHandler):
                 projects.append(
                     {"id": hid, "name": str(info.get("name", "Untitled"))[:120]}
                 )
-            connected = vault.load()
+            try:
+                model = vault.load_model_key()
+            except RuntimeError:
+                model = None
             return self.send_json(
                 200,
                 {
                     "projects": projects,
-                    "providers": [
-                        {"name": n, "connected": n in connected} for n in vault.CATALOG
-                    ],
+                    "model_ready": bool(model),
+                    "model_provider": model.get("provider") if model else None,
+                    "model_name": model.get("model") if model else None,
+                    "discovery_last_run": brain.get("_system", "discovery_last_run"),
+                    "discovery_next_at": brain.get("_system", "discovery_next_at", 0),
+                    "discovery_profile": brain.get("_system", "discovery_profile", agents.PROFILE),
+                    "discovery_events": brain.agent_events("__system__", 12),
                 },
             )
         if path.startswith("/api/project/"):
@@ -416,10 +503,13 @@ class Handler(BaseHTTPRequestHandler):
                     "info": info,
                     "idea": brain.get(hid, "idea"),
                     "chat": brain.get(hid, "chat", []),
-                    "needs": brain.get(hid, "needs"),
                     "brief": brain.get(hid, "brief"),
-                    "preview": preview_status(hid),
                     "qa": brain.get(hid, "qa"),
+                    "security_review": brain.get(hid, "security_review"),
+                    "ui_test_plan": brain.get(hid, "ui_test_plan"),
+                    "package": brain.get(hid, "package"),
+                    "agent_events": brain.agent_events(hid, 80),
+                    "agent_job": brain.get_agent_job(brain.active_agent_job(hid)) if brain.active_agent_job(hid) else None,
                 },
             )
         return self.send_json(404, {"error": "Not found"})
@@ -435,28 +525,26 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError):
             return self.send_json(400, {"error": "Invalid request"})
         if path == "/auth/login":
-            forwarded_ip = self.headers.get("Fly-Client-IP", "").strip()
-            try:
-                ip = str(ipaddress.ip_address(forwarded_ip))
-            except ValueError:
-                ip = self.client_address[0]
+            token = data.get("turnstile_token")
+            ip = client_ip(self)
+            if not login_rate_limiter.allow(ip):
+                return self.send_json(429, {"error": "Too many login requests. Wait before trying again."}, retry_after=60)
+            if data.get("website") or not isinstance(data.get("elapsed_ms"), int) or data["elapsed_ms"] < 1200:
+                return self.send_json(403, {"error": "Automated login rejected"})
+            if not isinstance(token, str) or not token or len(token) > 2048 or not verify_turnstile(token, ip):
+                return self.send_json(403, {"error": "Cloudflare verification failed. Please try again."})
             now = time.time()
             with lock:
                 if len(failures) > 2048:
                     for old_ip in list(failures)[:512]:
                         failures.pop(old_ip, None)
-                recent = [t for t in failures.get(ip, []) if now - t < 900]
-                if len(recent) >= 5:
-                    return self.send_json(
-                        429, {"error": "Too many attempts. Try again later."}
-                    )
-                if not hmac.compare_digest(
-                    str(data.get("password", "")).encode(), PASSWORD.encode()
-                ):
-                    recent.append(now)
-                    failures[ip] = recent
-                    return self.send_json(401, {"error": "Invalid credentials"})
-                failures.pop(ip, None)
+                if brain.ip_banned(ip):
+                    return self.send_json(403, {"error": "This IP address is permanently blocked after repeated authentication failures."})
+                if not verify_shared_password(data.get("password"), APP_PASSWORD):
+                    attempts, banned = brain.record_login_failure(ip)
+                    if banned:
+                        return self.send_json(403, {"error": "Five failed authentication attempts. This IP address is permanently blocked."})
+                    return self.send_json(401, {"error": f"Invalid credentials. {5 - attempts} attempt(s) remain before permanent IP block."})
                 token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
                 sessions[token] = {"csrf": csrf, "expires": now + TTL}
             return self.send_json(200, {"csrf": csrf}, cookie=session_cookie(token))
@@ -470,40 +558,6 @@ class Handler(BaseHTTPRequestHandler):
                 429, {"error": "Please wait before sending another action"}
             )
         s["last_action"] = time.time()
-        if path == "/api/provider/connect":
-            now = time.time()
-            if now - s.get("provider_window", 0) >= 3600:
-                s["provider_window"], s["provider_count"] = now, 0
-            if s.get("provider_count", 0) >= 5:
-                return self.send_json(
-                    429, {"error": "Provider connection limit reached for this hour"}
-                )
-            provider, key, host = (
-                data.get("provider"),
-                data.get("key"),
-                data.get("host"),
-            )
-            if (
-                provider not in vault.CATALOG
-                or not isinstance(key, str)
-                or not key
-                or len(key) > 4096
-            ):
-                return self.send_json(400, {"error": "Invalid provider details"})
-            try:
-                vault.connect(provider, key, host)
-            except (ValueError, RuntimeError):
-                return self.send_json(
-                    400, {"error": "Provider key or project URL was rejected"}
-                )
-            s["provider_count"] = s.get("provider_count", 0) + 1
-            return self.send_json(
-                200,
-                {
-                    "message": provider
-                    + " key encrypted and stored. Secret value was not returned."
-                },
-            )
         if path == "/auth/logout":
             raw = self.headers.get("Cookie", "")
             for part in raw.split(";"):
@@ -511,14 +565,57 @@ class Handler(BaseHTTPRequestHandler):
                     cookie_value = part.strip()[18:].split(".", 1)[0]
                     with lock:
                         sessions.pop(cookie_value, None)
-            stop_all_previews()
             return self.send_json(200, {"ok": True}, clear=True)
+        if path == "/api/discovery-profile":
+            profile = {
+                "country": data.get("country"),
+                "age_band": data.get("age_band"),
+                "student_status": data.get("student_status"),
+                "participation": data.get("participation"),
+                "fee_limit": data.get("fee_limit"),
+                "interests": data.get("interests"),
+            }
+            if (
+                not isinstance(profile["country"], str)
+                or not 2 <= len(profile["country"].strip()) <= 80
+                or profile["age_band"] not in ("under18", "18plus", "unknown")
+                or profile["student_status"] not in ("school", "college", "non_student", "unknown")
+                or profile["participation"] not in ("online", "in_person", "both", "online_or_india")
+                or profile["fee_limit"] not in ("free_only", "any")
+                or not isinstance(profile["interests"], list)
+                or not 1 <= len(profile["interests"]) <= 8
+                or any(not isinstance(x, str) or not x.strip() or len(x) > 60 for x in profile["interests"])
+            ):
+                return self.send_json(400, {"error": "Invalid Discovery criteria"})
+            profile["country"] = agents.clean(profile["country"].strip(), 80)
+            profile["interests"] = [agents.clean(x.strip(), 60) for x in profile["interests"]]
+            brain.put("_system", "discovery_profile", profile)
+            return self.send_json(200, {"message": "Discovery criteria saved. The next search will use these settings."})
+        if path == "/api/model-key":
+            now = time.time()
+            if now - s.get("model_key_window", 0) >= 3600:
+                s["model_key_window"], s["model_key_count"] = now, 0
+            if s.get("model_key_count", 0) >= 5:
+                data["api_key"] = None
+                return self.send_json(429, {"error": "Model-key setup limit reached. Try again later."}, retry_after=3600)
+            s["model_key_count"] = s.get("model_key_count", 0) + 1
+            candidate = data.get("api_key")
+            if not isinstance(candidate, str) or not 20 <= len(candidate) <= 4096:
+                data["api_key"] = None
+                return self.send_json(400, {"error": "Enter a valid model API key."})
+            try:
+                configured = llm.configure_key(candidate)
+            except (ValueError, RuntimeError, OSError):
+                return self.send_json(400, {"error": "The key was not accepted or no supported model is available. Check the provider key and permissions."})
+            finally:
+                candidate = None
+                data["api_key"] = None
+            return self.send_json(200, {"message": "AI model key verified and encrypted on the server.", "provider": configured["provider"], "model": configured["model"]})
+        if path == "/api/model-key/remove":
+            vault.clear_model_key()
+            return self.send_json(200, {"message": "Model key removed from the encrypted vault."})
         hid = data.get("hid")
-        if path not in (
-            "/api/action",
-            "/api/provider/connect",
-            "/auth/logout",
-        ) and not safe_hid(hid):
+        if path not in ("/api/action", "/auth/logout") and not safe_hid(hid):
             return self.send_json(400, {"error": "Invalid project id"})
         if path == "/api/chat":
             msg = data.get("message")
@@ -542,7 +639,10 @@ class Handler(BaseHTTPRequestHandler):
             old_idea = brain.get(hid, "idea")
             reply = agents.coach(brain, hid, msg.strip())
             if brain.get(hid, "idea") != old_idea:
-                stop_preview(hid)
+                brain.put(hid, "qa", None)
+                brain.put(hid, "package", None)
+                brain.put(hid, "security_review", None)
+                brain.put(hid, "ui_test_plan", None)
             return self.send_json(200, {"reply": reply})
         if path == "/api/approve":
             gate = data.get("gate")
@@ -550,7 +650,6 @@ class Handler(BaseHTTPRequestHandler):
             if gate not in (
                 "register",
                 "idea",
-                "access",
                 "submit",
             ) or not hmac.compare_digest(str(data.get("phrase", "")), expected):
                 return self.send_json(
@@ -568,17 +667,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(
                         403, {"error": "Registration review and an idea are required"}
                     )
-            elif gate == "access":
-                artifact = brain.approval_artifact(hid, "access")
-                if brain.get(hid, "needs") is None or not brain.approved(
-                    hid, "idea", brain.approval_artifact(hid, "idea")
-                ):
-                    return self.send_json(
-                        403,
-                        {"error": "API requirements and an approved idea are required"},
-                    )
             else:
-                needs = brain.get(hid, "needs")
                 folder = os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
                 report = brain.get(hid, "qa")
                 if (
@@ -587,10 +676,6 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     or not brain.approved(
                         hid, "idea", brain.approval_artifact(hid, "idea")
-                    )
-                    or needs is None
-                    or not brain.approved(
-                        hid, "access", brain.approval_artifact(hid, "access")
                     )
                 ):
                     return self.send_json(
@@ -623,250 +708,20 @@ class Handler(BaseHTTPRequestHandler):
             cmd = data.get("cmd")
             if cmd == "discover":
                 if not consume_ai_budget(s, 2):
-                    return self.send_json(
-                        429, {"error": "AI action budget reached for this hour"}
-                    )
-                new = agents.discover(brain)
-                return self.send_json(
-                    200,
-                    {"message": "Discovery complete. New records: " + ", ".join(new)},
-                )
-            if cmd == "sprite-status":
+                    return self.send_json(429, {"error": "AI action budget reached for this hour"})
                 try:
-                    client = sprites_runtime.SpritesClient()
-                    template_name = os.environ.get("SPRITES_TESTER_TEMPLATE", "hw-playwright-template")
-                    builder_name = os.environ.get("SPRITES_BUILDER_SPRITE", "mcp-flyhack-docker-verify")
-                    checkpoint_id = os.environ.get("SPRITES_TESTER_CHECKPOINT", "")
-                    shared_token = os.environ.get("SPRITES_WORKER_SHARED_TOKEN", "")
-                    template = client.get_sprite(template_name)
-                    builder = client.get_sprite(builder_name)
-                    services = client.list_services(template_name)
-                    checkpoints = client.list_checkpoints(template_name)
-                    grants = client.list_service_grants()
-                    tester_policy = client.get_network_policy(template_name).get("rules", [])
-                    builder_policy = client.get_network_policy(builder_name).get("rules", [])
-                    grant = next((g for g in grants if g.get("id") == "hw-builder-to-tester"), None)
-                    service = services.get("test-runner", {}) if isinstance(services, dict) else {}
-                    service_endpoint = service.get("endpoint") or {}
-                    problems = []
-                    if (template.get("config") or {}).get("image_url") != sprites_runtime.PLAYWRIGHT_IMAGE:
-                        problems.append("Playwright image mismatch")
-                    if "hw-tester" not in (template.get("labels") or []):
-                        problems.append("Tester label missing")
-                    if (template.get("config") or {}).get("ephemeral_disk"):
-                        problems.append("Template must use durable storage before forking")
-                    if service_endpoint.get("port") != 8090:
-                        problems.append("Private test-runner service missing")
-                    if not checkpoint_id or not any(x.get("id") == checkpoint_id for x in checkpoints):
-                        problems.append("Checkpoint missing or stale")
-                    if "hw-builder" not in (builder.get("labels") or []):
-                        problems.append("Builder label missing")
-                    if not grant or (
-                        grant.get("service_name") != "test-runner"
-                        or grant.get("source") != {"labels_all": ["hw-builder"]}
-                        or grant.get("target") != {"labels_all": ["hw-tester"]}
-                    ):
-                        problems.append("Builder-to-Tester service grant missing or mis-scoped")
-                    if len(shared_token) < 32:
-                        problems.append("Worker authentication token missing")
-                    if not any(r.get("action") == "deny" and r.get("domain") == "*" for r in tester_policy):
-                        problems.append("Tester egress policy is not deny-all")
-                    if not any(
-                        r.get("action") == "allow"
-                        and r.get("domain") == "*.sprite.internal"
-                        and r.get("methods") == ["POST"]
-                        and r.get("paths") == ["/run"]
-                        for r in builder_policy
-                    ):
-                        problems.append("Builder egress policy is not restricted to private test POST")
-                    return self.send_json(
-                        200 if not problems else 503,
-                        {"message": "Sprites 2 ready." if not problems else "Sprites 2 setup incomplete: " + "; ".join(problems)},
-                    )
-                except (sprites_runtime.SpritesError, ValueError):
-                    return self.send_json(
-                        503,
-                        {"error": "Sprites API is not configured or is unavailable. No local QA fallback was run."},
-                    )
-            info = brain.get(hid, "info")
-            if not info or not brain.approved(
-                hid, "register", brain.approval_artifact(hid, "register")
-            ):
-                return self.send_json(
-                    403, {"error": "Approve registration review first"}
-                )
-            if cmd == "needs":
-                if not brain.approved(
-                    hid, "idea", brain.approval_artifact(hid, "idea")
-                ):
-                    return self.send_json(403, {"error": "Approve the idea first"})
-                if not consume_ai_budget(s, 1):
-                    return self.send_json(
-                        429, {"error": "AI action budget reached for this hour"}
-                    )
-                needs = agents.requirements(brain, hid)
-                return self.send_json(200, {"message": json.dumps(needs, indent=2)})
-            if cmd == "stop":
-                stop_preview(hid)
-                return self.send_json(200, {"message": "Test run stopped."})
-            if cmd == "run":
-                needs = brain.get(hid, "needs")
-                if not brain.approved(
-                    hid, "idea", brain.approval_artifact(hid, "idea")
-                ):
-                    return self.send_json(403, {"error": "Approve the idea first"})
-                if needs is None or not brain.approved(
-                    hid, "access", brain.approval_artifact(hid, "access")
-                ):
-                    return self.send_json(
-                        403, {"error": "Approve the exact API requirements first"}
-                    )
-                missing = [
-                    n["provider"] for n in needs if n["provider"] not in vault.load()
-                ]
-                if missing:
-                    return self.send_json(
-                        403,
-                        {
-                            "error": "Connect required providers first: "
-                            + ", ".join(missing)
-                        },
-                    )
-                try:
-                    pid = start_preview(hid, needs)
-                except (ValueError, RuntimeError) as exc:
-                    return self.send_json(400, {"error": str(exc)})
-                return self.send_json(
-                    200,
-                    {
-                        "message": "Isolated test process started as nobody (PID "
-                        + str(pid)
-                        + "). Secrets are not inherited."
-                    },
-                )
+                    run_id = agent_orchestrator.start_discovery()
+                except RuntimeError as exc:
+                    return self.send_json(503, {"error": str(exc)})
+                return self.send_json(202, {"message": "Discovery agent queued. It runs in the background every three hours after setup.", "run_id": run_id})
             if cmd == "build":
-                if preview_status(hid) == "running":
-                    return self.send_json(
-                        409,
-                        {
-                            "error": "Stop the current test run before changing project files"
-                        },
-                    )
-                if not brain.approved(
-                    hid, "idea", brain.approval_artifact(hid, "idea")
-                ):
-                    return self.send_json(403, {"error": "Approve the idea first"})
-                needs = brain.get(hid, "needs")
-                if needs is None or not brain.approved(
-                    hid, "access", brain.approval_artifact(hid, "access")
-                ):
-                    return self.send_json(
-                        403,
-                        {
-                            "error": "Review and approve API needs through the CLI before building"
-                        },
-                    )
-                missing = [
-                    n["provider"] for n in needs if n["provider"] not in vault.load()
-                ]
-                if missing:
-                    return self.send_json(
-                        403,
-                        {
-                            "error": "Connect required providers through CLI: "
-                            + ", ".join(missing)
-                        },
-                    )
-                if not consume_ai_budget(s, 6):
-                    return self.send_json(
-                        429, {"error": "AI action budget reached for this hour"}
-                    )
-                agents.build(
-                    brain,
-                    hid,
-                    os.path.join(os.environ.get("WORKSPACE", "workspace"), hid),
-                )
-                return self.send_json(
-                    200,
-                    {
-                        "message": "Code generated. It has NOT been executed; inspect it before running."
-                    },
-                )
-            if cmd == "qa":
-                if not brain.approved(
-                    hid, "idea", brain.approval_artifact(hid, "idea")
-                ) or not brain.approved(
-                    hid, "access", brain.approval_artifact(hid, "access")
-                ):
-                    return self.send_json(
-                        403, {"error": "Approve the current idea and exact API requirements before QA"}
-                    )
-                folder = os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
-                if not os.path.isfile(os.path.join(folder, "app.py")):
-                    return self.send_json(409, {"error": "Build the project before running the remote Tester"})
-                if not all((
-                    os.environ.get("SPRITES_TESTER_TEMPLATE"),
-                    os.environ.get("SPRITES_TESTER_CHECKPOINT"),
-                    os.environ.get("SPRITES_BUILDER_SPRITE"),
-                )):
-                    return self.send_json(
-                        503,
-                        {"error": "Sprites 2 Tester is not provisioned. Remote QA is blocked; no local fallback will be reported as a pass."},
-                    )
+                if not consume_ai_budget(s, 12):
+                    return self.send_json(429, {"error": "AI action budget reached for this hour"})
                 try:
-                    report = sprites_runtime.run_remote_qa(
-                        agents.read_files(folder),
-                        os.environ["SPRITES_TESTER_TEMPLATE"],
-                        os.environ["SPRITES_TESTER_CHECKPOINT"],
-                        os.path.join(folder, "evidence"),
-                    )
-                except (sprites_runtime.SpritesError, ValueError, OSError):
-                    return self.send_json(
-                        503,
-                        {"error": "The isolated Sprites Tester could not complete. No QA pass was recorded; inspect Sprites service state and retry."},
-                    )
-                report["code_digest"] = agents.digest(agents.read_files(folder))
-                brain.put(hid, "qa", report)
-                return self.send_json(
-                    200,
-                    {
-                        "message": "Remote Playwright QA complete: "
-                        + str(len(report["fails"]))
-                        + " failures. "
-                        + json.dumps(report, indent=2)
-                    },
-                )
-            if cmd == "package":
-                report = brain.get(hid, "qa")
-                folder = os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
-                if (
-                    not report
-                    or report.get("fails")
-                    or report.get("cleanup_warning")
-                    or report.get("code_digest") != agents.digest(agents.read_files(folder))
-                ):
-                    return self.send_json(
-                        403,
-                        {
-                            "error": "Run passing QA against the current code before packaging"
-                        },
-                    )
-                if not brain.approved(
-                    hid, "idea", brain.approval_artifact(hid, "idea")
-                ):
-                    return self.send_json(403, {"error": "Approve the idea first"})
-                if not consume_ai_budget(s, 1):
-                    return self.send_json(
-                        429, {"error": "AI action budget reached for this hour"}
-                    )
-                agents.package(
-                    brain,
-                    hid,
-                    os.path.join(os.environ.get("WORKSPACE", "workspace"), hid),
-                )
-                return self.send_json(
-                    200, {"message": "Submission materials prepared for review."}
-                )
+                    run_id = agent_orchestrator.start_project(hid)
+                except (ValueError, PermissionError, RuntimeError) as exc:
+                    return self.send_json(403, {"error": str(exc)})
+                return self.send_json(202, {"message": "The six-agent pipeline has started. Watch the activity timeline for real state changes.", "run_id": run_id})
             return self.send_json(400, {"error": "Unsupported action"})
         return self.send_json(404, {"error": "Not found"})
 
@@ -902,9 +757,14 @@ class LimitedWebServer(ThreadingHTTPServer):
 
 
 def serve():
+    agent_orchestrator.start()
     server = LimitedWebServer((HOST, PORT), Handler)
     print(f"Hackathon Win console listening on port {PORT}", flush=True)
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    finally:
+        agent_orchestrator.stop()
+        server.server_close()
 
 
 if __name__ == "__main__":
