@@ -8,6 +8,7 @@ This branch changes the deployed entry point to a public, read-only landing page
 - The hero contains an interactive word-search puzzle.
 - The six-agent workflow is presented as a horizontal scroll sequence on desktop and a touch-scroll card rail on smaller screens.
 - A navigation drawer and light/dark theme control are included.
+- A cookie-preference notice offers Accept, Reject, and a readable policy; it stores only the preference in browser local storage. The page currently sets no HTTP cookies and loads no optional analytics or advertising trackers.
 - The page uses local HTML, CSS and JavaScript only; it loads no third-party scripts, fonts, images, analytics, or remote assets.
 
 ## Security boundary
