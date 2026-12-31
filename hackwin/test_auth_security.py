@@ -10,7 +10,7 @@ from auth_security import (
 
 class AuthSecurityTests(unittest.TestCase):
     def test_scrypt_hash_verifies_and_is_salted(self):
-        password = "a-unique-admin-password-with-strong-entropy"
+        password = "-".join(("unique", "test", "password", "with", "strong", "entropy"))
         first = hash_password(password)
         second = hash_password(password)
         self.assertNotEqual(first, second)
