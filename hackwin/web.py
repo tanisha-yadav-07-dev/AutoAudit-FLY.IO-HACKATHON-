@@ -6,7 +6,6 @@ import ipaddress
 import json
 import os
 import secrets
-import socket
 import stat
 import threading
 import time
@@ -56,9 +55,7 @@ brain = Brain(os.environ.get("BRAIN_PATH", "brain.db"))
 sessions, failures = {}, {}
 login_rate_limiter = LoginRateLimiter(max_attempts=10, window_seconds=60)
 lock = threading.RLock()
-preview_lock = threading.RLock()
 agent_orchestrator = orchestration.AgentOrchestrator(brain)
-RUNNER_SOCKET = os.environ.get("RUNNER_SOCKET", "/run/hw-runner.sock")
 TTL = 1800
 MAX_BODY = 16_384
 AI_BUDGET_PER_HOUR = 24
@@ -276,57 +273,6 @@ def valid_session(handler):
             return item
     except (ValueError, AttributeError):
         return None
-
-
-def runner_call(action, hid):
-    request = {"action": action, "hid": hid}
-    payload = json.dumps(request).encode() + b"\n"
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(15)
-        client.connect(RUNNER_SOCKET)
-        client.sendall(payload)
-        response = b""
-        while not response.endswith(b"\n") and len(response) <= 4096:
-            chunk = client.recv(4096)
-            if not chunk:
-                break
-            response += chunk
-    if len(response) > 4096 or not response:
-        raise RuntimeError("Isolated runner returned an invalid response")
-    result = json.loads(response)
-    if not result.get("ok"):
-        raise RuntimeError(result.get("error", "Isolated runner rejected the request"))
-    return result
-
-
-def preview_status(hid):
-    try:
-        return runner_call("status", hid)["status"]
-    except (OSError, RuntimeError, ValueError, json.JSONDecodeError):
-        return "unknown"
-
-
-def stop_preview(hid):
-    try:
-        runner_call("stop", hid)
-    except (OSError, RuntimeError, ValueError, json.JSONDecodeError):
-        pass
-    return True
-
-
-def stop_all_previews():
-    for hid in brain.ids():
-        stop_preview(hid)
-
-
-def start_preview(hid):
-    folder = os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
-    app_file = os.path.join(folder, "app.py")
-    if os.path.islink(app_file) or not os.path.isfile(app_file):
-        raise ValueError("Generated project must contain a regular app.py entry point")
-    if preview_status(hid) == "running":
-        raise ValueError("Test run is already running")
-    return runner_call("start", hid)["pid"]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -556,7 +502,6 @@ class Handler(BaseHTTPRequestHandler):
                     "idea": brain.get(hid, "idea"),
                     "chat": brain.get(hid, "chat", []),
                     "brief": brain.get(hid, "brief"),
-                    "preview": preview_status(hid),
                     "qa": brain.get(hid, "qa"),
                     "security_review": brain.get(hid, "security_review"),
                     "ui_test_plan": brain.get(hid, "ui_test_plan"),
@@ -618,7 +563,6 @@ class Handler(BaseHTTPRequestHandler):
                     cookie_value = part.strip()[18:].split(".", 1)[0]
                     with lock:
                         sessions.pop(cookie_value, None)
-            stop_all_previews()
             return self.send_json(200, {"ok": True}, clear=True)
         if path == "/api/model-key":
             if s.get("model_key_window", 0) + 3600 <= time.time():
@@ -797,34 +741,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(
                     403, {"error": "Approve registration review first"}
                 )
-            if cmd == "stop":
-                stop_preview(hid)
-                return self.send_json(200, {"message": "Test run stopped."})
-            if cmd == "run":
-                if not brain.approved(
-                    hid, "idea", brain.approval_artifact(hid, "idea")
-                ):
-                    return self.send_json(403, {"error": "Approve the idea first"})
-                try:
-                    pid = start_preview(hid, [])
-                except (ValueError, RuntimeError) as exc:
-                    return self.send_json(400, {"error": str(exc)})
-                return self.send_json(
-                    200,
-                    {
-                        "message": "Isolated test process started as nobody (PID "
-                        + str(pid)
-                        + "). Secrets are not inherited."
-                    },
-                )
-            if cmd == "build":
-                if not consume_ai_budget(s, 12):
-                    return self.send_json(429, {"error": "AI action budget reached for this hour"})
-                try:
-                    run_id = agent_orchestrator.start_project(hid)
-                except (ValueError, PermissionError, RuntimeError) as exc:
-                    return self.send_json(403, {"error": str(exc)})
-                return self.send_json(202, {"message": "The six-agent pipeline has started. Watch the agent activity timeline for real state changes.", "run_id": run_id})
             return self.send_json(400, {"error": "Unsupported action"})
         return self.send_json(404, {"error": "Not found"})
 
@@ -867,7 +783,6 @@ def serve():
         server.serve_forever()
     finally:
         agent_orchestrator.stop()
-        stop_all_previews()
         server.server_close()
 
 
