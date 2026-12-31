@@ -20,8 +20,8 @@ import agents
 import broker
 import sprites_runtime
 import vault
-from brain import Brain
 from auth_security import LoginRateLimiter, valid_password_hash, verify_password
+from brain import Brain
 
 HOST = os.environ.get("HW_BIND", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8080"))
