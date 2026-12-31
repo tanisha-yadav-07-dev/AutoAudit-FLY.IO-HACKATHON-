@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
-GOOGLE_TOKEN_EXCHANGE_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_TOKEN_EXCHANGE_URL = "https://oauth2.googleapis.com/token"  # nosec B105 - fixed public OAuth endpoint, not a credential
 CERTS_ENDPOINT = "https://www.googleapis.com/oauth2/v3/certs"
 ISSUERS = {"https://accounts.google.com", "accounts.google.com"}
 SESSION_TTL = 20 * 60
