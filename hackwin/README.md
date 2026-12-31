@@ -40,9 +40,12 @@ Python 3.11+ is recommended.
 Set local-only secrets in your shell (never commit them):
 
     export VAULT_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
-    export HW_ADMIN_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
     export HW_SESSION_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
-    export HW_ALLOWED_HOSTS="127.0.0.1,localhost"
+    export GOOGLE_CLIENT_ID="<Google OAuth web client ID>"
+    export GOOGLE_CLIENT_SECRET="<Google OAuth web client secret>"
+    export GOOGLE_REDIRECT_URI="https://hack-win.fly.dev/auth/google/callback"
+    export HW_GOOGLE_OWNER_EMAIL="<exact Google account email allowed to sign in>"
+    export HW_ALLOWED_HOSTS="hack-win.fly.dev"
     export PORT=8080
     export HW_BIND=127.0.0.1
     export VAULT_PATH="$PWD/private/vault.enc"
@@ -81,16 +84,26 @@ Sprites are usage-billed. The intended steady state is one durable template plus
 
 The correct deployment config for the existing app is the repository-root fly.toml (hack-win, region iad) and root Dockerfile. Do not deploy using the nested hackwin/fly.toml (it points at a different region). The GitHub deployment workflow deploys on pushes to main only when the repository secret FLY_API_TOKEN exists.
 
-The current Fly app was inspected before this change: it is suspended, its Machine is stopped, it has no configured app secrets, and it has no attached volume. Therefore a GitHub push alone cannot make the authenticated app fully operational. Without HW_ADMIN_PASSWORD, HW_SESSION_KEY and HW_ALLOWED_HOSTS, the app intentionally serves only its locked setup page. Without a mounted persistent volume, SQLite state, encrypted vault data and screenshot evidence are not durable across Machine replacement. A Fly volume has a charge; it has not been created without your approval. Do not treat a successful image deploy as proof that the product is ready.
+The Fly app was inspected before this change: its Machine is stopped, no app secrets were reported, and no persistent volume is attached. A GitHub push alone therefore cannot make the authenticated app operational. Google sign-in remains fail-closed until all OAuth settings are configured. Without a mounted persistent volume, the existing SQLite project state, encrypted provider vault and screenshot evidence are not durable across Machine replacement. A Fly volume is billable and has not been created. Do not treat a successful image deploy as proof that the product is ready.
 
-Required Fly app secrets include HW_ADMIN_PASSWORD, HW_SESSION_KEY, HW_ALLOWED_HOSTS=hack-win.fly.dev, VAULT_KEY, SPRITES_API_TOKEN and SPRITES_WORKER_SHARED_TOKEN. The dashboard should also have SPRITES_TESTER_TEMPLATE, SPRITES_TESTER_CHECKPOINT and SPRITES_BUILDER_SPRITE configured as server-side environment values. VAULT_KEY must be backed up securely; losing it makes the encrypted provider vault unrecoverable.
+Required server-side Fly secrets for Google sign-in:
+- GOOGLE_CLIENT_ID
+- GOOGLE_CLIENT_SECRET
+- GOOGLE_REDIRECT_URI=https://hack-win.fly.dev/auth/google/callback
+- HW_GOOGLE_OWNER_EMAIL (the one exact Google account permitted)
+- HW_SESSION_KEY (at least 32 random characters)
+- HW_ALLOWED_HOSTS=hack-win.fly.dev
+
+Existing application secrets also include VAULT_KEY, SPRITES_API_TOKEN and SPRITES_WORKER_SHARED_TOKEN. The app should also have SPRITES_TESTER_TEMPLATE, SPRITES_TESTER_CHECKPOINT and SPRITES_BUILDER_SPRITE configured server-side. Never put any of these values in frontend variables or commit them. VAULT_KEY must be backed up securely; losing it makes the encrypted provider vault unrecoverable.
+
+The Google OAuth web client must register the exact redirect URI above. The application validates Google's ID-token signature, issuer, audience, expiry, issue time, nonce and verified email, then enforces an exact owner-email allowlist. The browser receives only a short-lived, signed, HttpOnly session cookie and a CSRF token. The session expires after 20 minutes; rotating HW_SESSION_KEY invalidates all sessions. Logout clears the browser cookie and revokes the session in the current process; a copied cookie could remain valid until expiry after a process restart, so the short TTL is a deliberate limitation until durable revocation storage is configured.
 
 ## Security limitations and verification
 
 - The local runner is a basic process boundary, not a hardened container sandbox. It does not block all outbound networking or guarantee protection from kernel vulnerabilities, all resource exhaustion, or every local side channel. The Sprites Tester is the isolated browser-test environment; do not treat the local preview runner as a security boundary.
 - LLM prompt instructions are not a security boundary. Model output remains untrusted; deterministic validation is required and code review is still necessary.
 - Playwright QA is not a penetration test or a security certification. The Tester validates the submitted code digest and screenshot archive, but browser smoke tests cannot prove the absence of vulnerabilities.
-- A single-admin password is not MFA. Protect Fly account access, use a unique password and do not share the app URL or credentials.
+- Google sign-in authenticates the application owner only; it does not grant Fly.io, GitHub, Cloudflare or infrastructure access. Protect those provider accounts separately with MFA and least-privilege tokens.
 - The current Fly app has no persistent volume; do not assume the shared brain, vault or screenshot evidence will survive Machine replacement until a volume is attached and verified.
 - Do not put personal, school, payment or other sensitive user data into prompts or generated projects.
 - This project is an automation aid, not a security certification or guarantee that generated apps are safe.
