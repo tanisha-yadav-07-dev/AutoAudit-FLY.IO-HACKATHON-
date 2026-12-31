@@ -11,7 +11,7 @@ class SkillRegistryTests(unittest.TestCase):
 
     def test_builder_uses_tdd(self):
         self.assertEqual(ROLE_SKILLS["builder"], ("tdd-workflow",))
-        self.assertIn("TDD Workflow", agent_context("builder"))
+        self.assertIn("Test-Driven Development Workflow", agent_context("builder"))
 
     def test_security_agent_uses_security_and_verification(self):
         self.assertEqual(
