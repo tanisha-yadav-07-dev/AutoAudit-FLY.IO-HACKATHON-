@@ -10,7 +10,6 @@ import time
 
 import vault
 
-
 DEFAULT_INTERVAL = 3 * 60 * 60
 
 
