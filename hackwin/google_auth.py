@@ -211,7 +211,9 @@ def _verify_google_id_token(token, expected_nonce):
         or os.environ["GOOGLE_CLIENT_ID"] not in audiences
         or (len(audiences) > 1 and claims.get("azp") != os.environ["GOOGLE_CLIENT_ID"])
         or not isinstance(claims.get("exp"), (int, float)) or claims["exp"] < now
-        or not isinstance(claims.get("iat"), (int, float)) or claims["iat"] > now + 60
+        or not isinstance(claims.get("iat"), (int, float))
+        or claims["iat"] > now + 60 or now - claims["iat"] > 3600
+        or claims["exp"] - claims["iat"] > 3600
         or not hmac.compare_digest(str(claims.get("nonce", "")), expected_nonce)
         or claims.get("email_verified") is not True
         or not isinstance(claims.get("sub"), str) or not claims["sub"]
