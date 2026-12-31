@@ -6,6 +6,7 @@ from auth_security import (
     hash_password,
     valid_password_hash,
     verify_password,
+    verify_shared_password,
 )
 
 
@@ -27,6 +28,14 @@ class AuthSecurityTests(unittest.TestCase):
         for encoded in ("", "plain-text-password", "scrypt$999999999$8$1$00$00"):
             self.assertFalse(valid_password_hash(encoded))
             self.assertFalse(verify_password("a-long-enough-password", encoded))
+
+    def test_shared_app_password_verification(self):
+        password = secrets.token_urlsafe(32)
+        self.assertTrue(verify_shared_password(password, password))
+        self.assertFalse(verify_shared_password("wrong-password-value-123456", password))
+        self.assertFalse(verify_shared_password("too-short", password))
+        self.assertFalse(verify_shared_password(None, password))
+        self.assertFalse(verify_shared_password(password, ""))
 
     def test_login_rate_limiter_sliding_window(self):
         limiter = LoginRateLimiter(max_attempts=2, window_seconds=60)
