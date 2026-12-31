@@ -4,7 +4,7 @@ from auth_security import hash_password
 
 
 def main():
-    password = getpass("New admin password (minimum 16 characters): ")
+    password = getpass("New admin password (minimum 24 characters): ")
     confirm = getpass("Confirm admin password: ")
     if password != confirm:
         raise SystemExit("Passwords do not match.")
