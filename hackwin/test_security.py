@@ -1,5 +1,6 @@
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -32,6 +33,15 @@ class T(unittest.TestCase):
         b.approve("1", "idea", "A")
         self.assertTrue(b.approved("1", "idea", "A"))
         self.assertFalse(b.approved("1", "idea", "B"))
+
+    def test_google_session_is_persisted_and_revoked(self):
+        b = Brain(":memory:")
+        sid = "s" * 32
+        b.create_auth_session(sid, "google-subject", time.time() + 60)
+        self.assertTrue(b.auth_session_active(sid, "google-subject"))
+        self.assertFalse(b.auth_session_active(sid, "another-subject"))
+        b.revoke_auth_session(sid)
+        self.assertFalse(b.auth_session_active(sid, "google-subject"))
 
     def test_injected_discovery_cannot_approve(self):
         evil = {
