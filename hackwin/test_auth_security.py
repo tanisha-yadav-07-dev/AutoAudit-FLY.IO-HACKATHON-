@@ -1,6 +1,11 @@
 import unittest
 
-from auth_security import LoginRateLimiter, hash_password, valid_password_hash, verify_password
+from auth_security import (
+    LoginRateLimiter,
+    hash_password,
+    valid_password_hash,
+    verify_password,
+)
 
 
 class AuthSecurityTests(unittest.TestCase):
