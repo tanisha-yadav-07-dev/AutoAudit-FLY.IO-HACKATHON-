@@ -109,7 +109,7 @@ async function connectProvider(){const provider=$('provider').value;const key=$(
 document.addEventListener('click',e=>{const a=e.target.closest('[data-action]');if(a){const k=a.dataset.action;if(k==='logout')logout();else if(k==='refresh')refresh();else if(k==='chat')chat();else if(k==='connect')connectProvider();else act(k);return}const g=e.target.closest('[data-approve]');if(g)approve(g.dataset.approve)});
 async function approve(gate){if(!active)return;const phrase=prompt('This records a human approval. Type APPROVE '+gate.toUpperCase()+' '+active+' to confirm.');if(phrase!=='APPROVE '+gate.toUpperCase()+' '+active)return note('Approval cancelled.');try{const j=await api('/api/approve',{hid:active,gate,phrase});note(j.message);await select(active)}catch(e){note(e.message)}}
 (async()=>{try{const j=await api('/auth/status');if(j.authenticated)showApp(j.csrf);else showLogin()}catch{showLogin()}})();
-</script></body></html>""""""
+</script></body></html>"""
 
 
 def verify_turnstile(token, remote_ip=""):
