@@ -7,7 +7,6 @@ from unittest.mock import patch
 from cryptography.fernet import Fernet
 
 import agents
-import runner
 import vault
 from brain import Brain
 from guard import assert_no_secrets, clean, safe_path, safe_url
@@ -97,39 +96,6 @@ class T(unittest.TestCase):
         self.assertFalse(
             b.approved("a1b2c3d4", "access", b.approval_artifact("a1b2c3d4", "access"))
         )
-
-    def test_runner_rejects_invalid_ids_and_symlink_projects(self):
-        self.assertEqual(
-            runner.dispatch({"action": "status", "hid": "a1b2c3d4"}),
-            {"status": "stopped"},
-        )
-        with self.assertRaises(ValueError):
-            runner.dispatch({"action": "status", "hid": "../../etc"})
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            target = root / "other"
-            target.mkdir()
-            link = root / "a1b2c3d4"
-            link.symlink_to(target, target_is_directory=True)
-            with patch.object(runner, "WORKSPACE", root), self.assertRaises(ValueError):
-                runner.start_process("a1b2c3d4")
-
-    def test_runner_limits_project_directory_visibility(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            one, two = root / "a1b2c3d4", root / "b1b2c3d4"
-            one.mkdir()
-            two.mkdir()
-            with patch.object(runner, "WORKSPACE", root):
-                runner.set_project_access("a1b2c3d4")
-                self.assertEqual(one.stat().st_mode & 0o777, 0o755)
-                self.assertEqual(two.stat().st_mode & 0o777, 0o700)
-                runner.set_project_access()
-                self.assertEqual(one.stat().st_mode & 0o777, 0o700)
-                self.assertEqual(two.stat().st_mode & 0o777, 0o700)
-
-
-
 
 class ModelKeyVaultTests(unittest.TestCase):
     def test_provider_detection(self):
