@@ -267,6 +267,24 @@ def ui_review(brain, hid, folder):
     return plan
 
 
+def repair_from_qa(brain, hid, folder, report):
+    result = llm.ask(
+        "You are the Builder agent repairing reproducible Playwright failures. "
+        "Return only changed files. Fix the actual cause; do not hide assertions, disable browser checks, "
+        "weaken security, or remove required functionality. " + skill_text("builder"),
+        {
+            "idea": brain.get(hid, "idea"),
+            "files": read_files(folder),
+            "playwright_report": report,
+            "ui_test_plan": brain.get(hid, "ui_test_plan"),
+        },
+    )
+    files = result.get("files", [])
+    if files:
+        write_files(folder, files)
+    return [x.get("path") for x in files if isinstance(x, dict)]
+
+
 def package(brain, hid, folder):
     res = llm.ask(
         'Return {"submission":"","x_post":"","linkedin_post":"","demo_shots":[]}. Follow the host\'s '
@@ -289,7 +307,6 @@ def submit_artifact(brain, hid, folder):
     return {
         "info": brain.get(hid, "info"),
         "idea": brain.get(hid, "idea"),
-        "needs": brain.get(hid, "needs"),
         "package": brain.get(hid, "package"),
         "qa": brain.get(hid, "qa"),
         "code": digest(read_files(folder)),
