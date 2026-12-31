@@ -2,7 +2,6 @@
 
 import hashlib
 import hmac
-import ipaddress
 import json
 import os
 import secrets
@@ -18,34 +17,38 @@ import agents
 import broker
 import sprites_runtime
 import vault
+import google_auth
 from brain import Brain
 
 HOST = os.environ.get("HW_BIND", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8080"))
-PASSWORD = os.environ.get("HW_ADMIN_PASSWORD", "")
-SESSION_KEY = os.environ.get("HW_SESSION_KEY", "")
 ALLOWED_HOSTS = {
     x.strip().lower()
     for x in os.environ.get("HW_ALLOWED_HOSTS", "").split(",")
     if x.strip()
 }
-CONFIGURED = len(PASSWORD) >= 16 and len(SESSION_KEY) >= 32 and bool(ALLOWED_HOSTS)
+AUTH_READY, AUTH_MISSING = google_auth.configuration()
+REDIRECT_HOST = urlparse(os.environ.get("GOOGLE_REDIRECT_URI", "")).hostname or ""
+CONFIGURED = AUTH_READY and bool(ALLOWED_HOSTS) and REDIRECT_HOST.lower() in ALLOWED_HOSTS
 if not CONFIGURED:
-    # Keep the HTTP service alive so Fly health checks and the browser receive
-    # a clear setup page instead of a proxy 502. Authentication stays disabled.
+    missing = list(AUTH_MISSING)
+    if not ALLOWED_HOSTS:
+        missing.append("HW_ALLOWED_HOSTS")
+    if REDIRECT_HOST and REDIRECT_HOST.lower() not in ALLOWED_HOSTS:
+        missing.append("GOOGLE_REDIRECT_URI host must be in HW_ALLOWED_HOSTS")
     print(
-        "SECURITY CONFIGURATION REQUIRED: set HW_ADMIN_PASSWORD, HW_SESSION_KEY, "
-        "and HW_ALLOWED_HOSTS in Fly secrets. Authenticated routes remain disabled.",
+        "GOOGLE OIDC CONFIGURATION REQUIRED: " + ", ".join(missing)
+        + ". Private routes remain fail-closed.",
         flush=True,
     )
 
 brain = Brain(os.environ.get("BRAIN_PATH", "brain.db"))
-sessions, failures = {}, {}
+sessions = {}  # Ephemeral rate counters only; authorization is cryptographically verified.
 lock = threading.RLock()
 preview_lock = threading.RLock()
 gateway_servers = {}
 RUNNER_SOCKET = os.environ.get("RUNNER_SOCKET", "/run/hw-runner.sock")
-TTL = 1800
+TTL = google_auth.SESSION_TTL
 MAX_BODY = 16_384
 AI_BUDGET_PER_HOUR = 24
 
@@ -93,33 +96,23 @@ def safe_hid(hid):
     )
 
 
-def session_cookie(token):
-    sig = hmac.new(SESSION_KEY.encode(), token.encode(), hashlib.sha256).hexdigest()
-    return token + "." + sig
-
-
 def valid_session(handler):
-    raw = handler.headers.get("Cookie", "")
-    cookie_value = ""
-    for part in raw.split(";"):
-        if part.strip().startswith("__Host-hw_session="):
-            cookie_value = part.strip()[18:]
-    try:
-        value, sig = cookie_value.split(".", 1)
-        expected = hmac.new(
-            SESSION_KEY.encode(), value.encode(), hashlib.sha256
-        ).hexdigest()
-        if not hmac.compare_digest(sig, expected):
-            return None
-        with lock:
-            item = sessions.get(value)
-            if not item or item["expires"] < time.time():
-                sessions.pop(value, None)
-                return None
-            item["expires"] = time.time() + TTL
-            return item
-    except (ValueError, AttributeError):
+    cookie = google_auth.cookie_value(handler.headers, "__Host-hw_session")
+    claims = google_auth.read_session(cookie)
+    if not claims:
         return None
+    sid = claims.get("sid")
+    if not isinstance(sid, str) or len(sid) < 24:
+        return None
+    with lock:
+        item = sessions.get(sid)
+        if item is None:
+            item = {
+                **claims, "last_action": 0, "provider_window": 0,
+                "provider_count": 0, "ai_window": 0, "ai_used": 0,
+            }
+            sessions[sid] = item
+        return item
 
 
 def runner_call(action, hid, token=None):
@@ -245,6 +238,23 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_redirect(self, location, session_cookie=None, oauth_cookie=None, clear_session=False, clear_oauth=False):
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if session_cookie:
+            self.send_header("Set-Cookie", f"__Host-hw_session={session_cookie}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={TTL}")
+        if oauth_cookie:
+            self.send_header("Set-Cookie", f"__Host-hw_oauth={oauth_cookie}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=300")
+        if clear_session:
+            self.send_header("Set-Cookie", "__Host-hw_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0")
+        if clear_oauth:
+            self.send_header("Set-Cookie", "__Host-hw_oauth=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def send_evidence(self, body):
         self.send_response(200)
         self.send_header("Content-Type", "application/zip")
@@ -335,13 +345,33 @@ class Handler(BaseHTTPRequestHandler):
         print("web request failed")
 
     def do_GET(self):
-        path = urlparse(self.path).path
-        if not CONFIGURED and path != "/":
-            return self.send_json(503, {"error": "Secure workspace configuration is incomplete"})
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path == "/":
             return self.send_page()
+        if path in ("/auth/google/start", "/auth/google/callback") and not CONFIGURED:
+            return self.send_json(503, {"error": "Google sign-in is not configured"})
+        if path == "/auth/google/start":
+            try:
+                destination, state_cookie = google_auth.create_login()
+                return self.send_redirect(destination, oauth_cookie=state_cookie)
+            except google_auth.AuthError:
+                return self.send_json(503, {"error": "Google sign-in is temporarily unavailable"})
+        if path == "/auth/google/callback":
+            from urllib.parse import parse_qs
+            params = parse_qs(parsed.query, keep_blank_values=True)
+            code = params.get("code", [""])[0]
+            state = params.get("state", [""])[0]
+            state_cookie = google_auth.cookie_value(self.headers, "__Host-hw_oauth")
+            try:
+                if params.get("error") or not state_cookie:
+                    raise google_auth.AuthError("OAuth callback rejected")
+                token, csrf = google_auth.complete_login(code, state, state_cookie)
+                return self.send_redirect("/", session_cookie=token, clear_oauth=True)
+            except google_auth.AuthError:
+                return self.send_redirect("/?auth=failed", clear_oauth=True, clear_session=True)
         if path == "/auth/status":
-            s = valid_session(self)
+            s = valid_session(self) if CONFIGURED else None
             return self.send_json(
                 200,
                 {"authenticated": True, "csrf": s["csrf"]}
@@ -349,6 +379,8 @@ class Handler(BaseHTTPRequestHandler):
                 else {"authenticated": False},
                 clear=not bool(s),
             )
+        if not CONFIGURED:
+            return self.send_json(503, {"error": "Google sign-in is not configured"})
         s = valid_session(self)
         if not s:
             return self.send_json(401, {"error": "Sign in required"})
@@ -434,32 +466,6 @@ class Handler(BaseHTTPRequestHandler):
             data = self.read_json()
         except (ValueError, json.JSONDecodeError):
             return self.send_json(400, {"error": "Invalid request"})
-        if path == "/auth/login":
-            forwarded_ip = self.headers.get("Fly-Client-IP", "").strip()
-            try:
-                ip = str(ipaddress.ip_address(forwarded_ip))
-            except ValueError:
-                ip = self.client_address[0]
-            now = time.time()
-            with lock:
-                if len(failures) > 2048:
-                    for old_ip in list(failures)[:512]:
-                        failures.pop(old_ip, None)
-                recent = [t for t in failures.get(ip, []) if now - t < 900]
-                if len(recent) >= 5:
-                    return self.send_json(
-                        429, {"error": "Too many attempts. Try again later."}
-                    )
-                if not hmac.compare_digest(
-                    str(data.get("password", "")).encode(), PASSWORD.encode()
-                ):
-                    recent.append(now)
-                    failures[ip] = recent
-                    return self.send_json(401, {"error": "Invalid credentials"})
-                failures.pop(ip, None)
-                token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-                sessions[token] = {"csrf": csrf, "expires": now + TTL}
-            return self.send_json(200, {"csrf": csrf}, cookie=session_cookie(token))
         s = valid_session(self)
         if not s:
             return self.send_json(401, {"error": "Sign in required"})
@@ -505,12 +511,8 @@ class Handler(BaseHTTPRequestHandler):
                 },
             )
         if path == "/auth/logout":
-            raw = self.headers.get("Cookie", "")
-            for part in raw.split(";"):
-                if part.strip().startswith("__Host-hw_session="):
-                    cookie_value = part.strip()[18:].split(".", 1)[0]
-                    with lock:
-                        sessions.pop(cookie_value, None)
+            with lock:
+                sessions.pop(s.get("sid"), None)
             stop_all_previews()
             return self.send_json(200, {"ok": True}, clear=True)
         hid = data.get("hid")
