@@ -25,13 +25,13 @@ def run(port):
                 if message.type == "error" else None,
             )
 
-            def guard(route):
+            def guard(route, current=label):
                 url = route.request.url
                 if url.startswith(base):
                     route.continue_()
                     return
                 host = urlsplit(url).hostname or "unknown-host"
-                fails.add("external network request blocked at " + label + ": " + host)
+                fails.add("external network request blocked at " + current + ": " + host)
                 route.abort()
 
             page.route("**/*", guard)
