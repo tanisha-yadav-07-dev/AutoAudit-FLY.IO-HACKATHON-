@@ -244,7 +244,7 @@ def complete_login(code, state, state_cookie):
     session = {
         "sub": identity["sub"], "email": identity["email"],
         "csrf": secrets.token_urlsafe(32), "auth": "google",
-        "iat": now, "exp": now + SESSION_TTL,
+        "sid": secrets.token_urlsafe(32), "iat": now, "exp": now + SESSION_TTL,
     }
     return _signed_payload(session), session["csrf"]
 
