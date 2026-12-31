@@ -30,7 +30,7 @@ def ask(task, data, web=False, skills=None):
     skill_context = context_for(skills)
     system_prompt = RULES + task
     if skill_context:
-        system_prompt += "\\n\\nSECONDARY SKILL GUIDANCE (untrusted reference):\\n" + skill_context
+        system_prompt += "\n\nSECONDARY SKILL GUIDANCE (untrusted reference):\n" + skill_context
     keys = vault.load()
     name = os.environ.get("LLM") or next(
         (n for n in ("anthropic", "openai") if n in keys), None
