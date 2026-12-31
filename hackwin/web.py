@@ -17,7 +17,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import agents
-import broker
+import llm
+import orchestrator as orchestration
 import sprites_runtime
 import vault
 from auth_security import LoginRateLimiter, verify_shared_password
@@ -56,7 +57,7 @@ sessions, failures = {}, {}
 login_rate_limiter = LoginRateLimiter(max_attempts=10, window_seconds=60)
 lock = threading.RLock()
 preview_lock = threading.RLock()
-gateway_servers = {}
+agent_orchestrator = orchestration.AgentOrchestrator(brain)
 RUNNER_SOCKET = os.environ.get("RUNNER_SOCKET", "/run/hw-runner.sock")
 TTL = 1800
 MAX_BODY = 16_384
@@ -179,10 +180,8 @@ def valid_session(handler):
         return None
 
 
-def runner_call(action, hid, token=None):
+def runner_call(action, hid):
     request = {"action": action, "hid": hid}
-    if token is not None:
-        request["token"] = token
     payload = json.dumps(request).encode() + b"\n"
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         client.settimeout(15)
@@ -204,16 +203,9 @@ def runner_call(action, hid, token=None):
 
 def preview_status(hid):
     try:
-        status = runner_call("status", hid)["status"]
+        return runner_call("status", hid)["status"]
     except (OSError, RuntimeError, ValueError, json.JSONDecodeError):
-        status = "unknown"
-    if status != "running":
-        with preview_lock:
-            server = gateway_servers.pop(hid, None)
-        if server:
-            server.shutdown()
-            server.server_close()
-    return status
+        return "unknown"
 
 
 def stop_preview(hid):
@@ -221,42 +213,22 @@ def stop_preview(hid):
         runner_call("stop", hid)
     except (OSError, RuntimeError, ValueError, json.JSONDecodeError):
         pass
-    with preview_lock:
-        server = gateway_servers.pop(hid, None)
-    if server:
-        server.shutdown()
-        server.server_close()
     return True
 
 
 def stop_all_previews():
-    with preview_lock:
-        active = list(gateway_servers)
-    for hid in active:
+    for hid in brain.ids():
         stop_preview(hid)
 
 
-def start_preview(hid, needs):
+def start_preview(hid):
     folder = os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
     app_file = os.path.join(folder, "app.py")
     if os.path.islink(app_file) or not os.path.isfile(app_file):
         raise ValueError("Generated project must contain a regular app.py entry point")
     if preview_status(hid) == "running":
         raise ValueError("Test run is already running")
-    token, server = broker.start(needs)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        result = runner_call("start", hid, token)
-    except (OSError, RuntimeError, ValueError, json.JSONDecodeError):
-        server.shutdown()
-        server.server_close()
-        raise RuntimeError(
-            "Isolated runner could not start the generated app"
-        ) from None
-    with preview_lock:
-        gateway_servers[hid] = server
-    return result["pid"]
+    return runner_call("start", hid)["pid"]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -456,7 +428,22 @@ class Handler(BaseHTTPRequestHandler):
                 projects.append(
                     {"id": hid, "name": str(info.get("name", "Untitled"))[:120]}
                 )
-            return self.send_json(200, {"projects": projects})
+            try:
+                model = vault.load_model_key()
+            except RuntimeError:
+                model = None
+            return self.send_json(
+                200,
+                {
+                    "projects": projects,
+                    "model_ready": bool(model),
+                    "model_provider": model.get("provider") if model else None,
+                    "model_name": model.get("model") if model else None,
+                    "discovery_last_run": brain.get("_system", "discovery_last_run"),
+                    "discovery_next_at": brain.get("_system", "discovery_next_at", 0),
+                    "discovery_events": brain.agent_events("__system__", 12),
+                },
+            )
         if path.startswith("/api/project/"):
             hid = path.rsplit("/", 1)[-1]
             if not safe_hid(hid):
@@ -473,6 +460,11 @@ class Handler(BaseHTTPRequestHandler):
                     "brief": brain.get(hid, "brief"),
                     "preview": preview_status(hid),
                     "qa": brain.get(hid, "qa"),
+                    "security_review": brain.get(hid, "security_review"),
+                    "ui_test_plan": brain.get(hid, "ui_test_plan"),
+                    "package": brain.get(hid, "package"),
+                    "agent_events": brain.agent_events(hid, 80),
+                    "agent_job": brain.get_agent_job(brain.active_agent_job(hid)) if brain.active_agent_job(hid) else None,
                 },
             )
         return self.send_json(404, {"error": "Not found"})
@@ -530,11 +522,27 @@ class Handler(BaseHTTPRequestHandler):
                         sessions.pop(cookie_value, None)
             stop_all_previews()
             return self.send_json(200, {"ok": True}, clear=True)
+        if path == "/api/model-key":
+            if s.get("model_key_window", 0) + 3600 <= time.time():
+                s["model_key_window"], s["model_key_count"] = time.time(), 0
+            if s.get("model_key_count", 0) >= 5:
+                return self.send_json(429, {"error": "Model-key setup limit reached. Try again later."}, retry_after=3600)
+            candidate = data.get("api_key")
+            if not isinstance(candidate, str) or not 20 <= len(candidate) <= 4096:
+                return self.send_json(400, {"error": "Enter a valid model API key."})
+            try:
+                configured = llm.configure_key(candidate)
+            except (ValueError, RuntimeError):
+                return self.send_json(400, {"error": "The key was not accepted or no supported model is available. Check the provider key and permissions."})
+            finally:
+                candidate = None
+            s["model_key_count"] = s.get("model_key_count", 0) + 1
+            return self.send_json(200, {"message": "AI model key verified and encrypted on the server.", "provider": configured["provider"], "model": configured["model"]})
+        if path == "/api/model-key/remove":
+            vault.clear_model_key()
+            return self.send_json(200, {"message": "Model key removed from the encrypted vault."})
         hid = data.get("hid")
-        if path not in (
-            "/api/action",
-            "/auth/logout",
-        ) and not safe_hid(hid):
+        if path not in ("/api/action", "/auth/logout") and not safe_hid(hid):
             return self.send_json(400, {"error": "Invalid project id"})
         if path == "/api/chat":
             msg = data.get("message")
@@ -624,14 +632,9 @@ class Handler(BaseHTTPRequestHandler):
             cmd = data.get("cmd")
             if cmd == "discover":
                 if not consume_ai_budget(s, 2):
-                    return self.send_json(
-                        429, {"error": "AI action budget reached for this hour"}
-                    )
-                new = agents.discover(brain)
-                return self.send_json(
-                    200,
-                    {"message": "Discovery complete. New records: " + ", ".join(new)},
-                )
+                    return self.send_json(429, {"error": "AI action budget reached for this hour"})
+                run_id = agent_orchestrator.start_discovery()
+                return self.send_json(202, {"message": "Discovery agent queued. It runs in the background every three hours after setup.", "run_id": run_id})
             if cmd == "sprite-status":
                 try:
                     client = sprites_runtime.SpritesClient()
@@ -717,105 +720,13 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 )
             if cmd == "build":
-                if preview_status(hid) == "running":
-                    return self.send_json(
-                        409,
-                        {
-                            "error": "Stop the current test run before changing project files"
-                        },
-                    )
-                if not brain.approved(
-                    hid, "idea", brain.approval_artifact(hid, "idea")
-                ):
-                    return self.send_json(403, {"error": "Approve the idea first"})
-                if not consume_ai_budget(s, 6):
-                    return self.send_json(
-                        429, {"error": "AI action budget reached for this hour"}
-                    )
-                agents.build(
-                    brain,
-                    hid,
-                    os.path.join(os.environ.get("WORKSPACE", "workspace"), hid),
-                )
-                return self.send_json(
-                    200,
-                    {
-                        "message": "Code generated. It has NOT been executed; inspect it before running."
-                    },
-                )
-            if cmd == "qa":
-                if not brain.approved(
-                    hid, "idea", brain.approval_artifact(hid, "idea")
-                ):
-                    return self.send_json(
-                        403, {"error": "Approve the current idea before QA"}
-                    )
-                folder = os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
-                if not os.path.isfile(os.path.join(folder, "app.py")):
-                    return self.send_json(409, {"error": "Build the project before running the remote Tester"})
-                if not all((
-                    os.environ.get("SPRITES_TESTER_TEMPLATE"),
-                    os.environ.get("SPRITES_TESTER_CHECKPOINT"),
-                    os.environ.get("SPRITES_BUILDER_SPRITE"),
-                )):
-                    return self.send_json(
-                        503,
-                        {"error": "Sprites 2 Tester is not provisioned. Remote QA is blocked; no local fallback will be reported as a pass."},
-                    )
+                if not consume_ai_budget(s, 12):
+                    return self.send_json(429, {"error": "AI action budget reached for this hour"})
                 try:
-                    report = sprites_runtime.run_remote_qa(
-                        agents.read_files(folder),
-                        os.environ["SPRITES_TESTER_TEMPLATE"],
-                        os.environ["SPRITES_TESTER_CHECKPOINT"],
-                        os.path.join(folder, "evidence"),
-                    )
-                except (sprites_runtime.SpritesError, ValueError, OSError):
-                    return self.send_json(
-                        503,
-                        {"error": "The isolated Sprites Tester could not complete. No QA pass was recorded; inspect Sprites service state and retry."},
-                    )
-                report["code_digest"] = agents.digest(agents.read_files(folder))
-                brain.put(hid, "qa", report)
-                return self.send_json(
-                    200,
-                    {
-                        "message": "Remote Playwright QA complete: "
-                        + str(len(report["fails"]))
-                        + " failures. "
-                        + json.dumps(report, indent=2)
-                    },
-                )
-            if cmd == "package":
-                report = brain.get(hid, "qa")
-                folder = os.path.join(os.environ.get("WORKSPACE", "workspace"), hid)
-                if (
-                    not report
-                    or report.get("fails")
-                    or report.get("cleanup_warning")
-                    or report.get("code_digest") != agents.digest(agents.read_files(folder))
-                ):
-                    return self.send_json(
-                        403,
-                        {
-                            "error": "Run passing QA against the current code before packaging"
-                        },
-                    )
-                if not brain.approved(
-                    hid, "idea", brain.approval_artifact(hid, "idea")
-                ):
-                    return self.send_json(403, {"error": "Approve the idea first"})
-                if not consume_ai_budget(s, 1):
-                    return self.send_json(
-                        429, {"error": "AI action budget reached for this hour"}
-                    )
-                agents.package(
-                    brain,
-                    hid,
-                    os.path.join(os.environ.get("WORKSPACE", "workspace"), hid),
-                )
-                return self.send_json(
-                    200, {"message": "Submission materials prepared for review."}
-                )
+                    run_id = agent_orchestrator.start_project(hid)
+                except (ValueError, PermissionError, RuntimeError) as exc:
+                    return self.send_json(403, {"error": str(exc)})
+                return self.send_json(202, {"message": "The six-agent pipeline has started. Watch the agent activity timeline for real state changes.", "run_id": run_id})
             return self.send_json(400, {"error": "Unsupported action"})
         return self.send_json(404, {"error": "Not found"})
 
@@ -851,9 +762,15 @@ class LimitedWebServer(ThreadingHTTPServer):
 
 
 def serve():
+    agent_orchestrator.start()
     server = LimitedWebServer((HOST, PORT), Handler)
     print(f"Hackathon Win console listening on port {PORT}", flush=True)
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    finally:
+        agent_orchestrator.stop()
+        stop_all_previews()
+        server.server_close()
 
 
 if __name__ == "__main__":
