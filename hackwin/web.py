@@ -606,7 +606,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(400, {"error": "Enter a valid model API key."})
             try:
                 configured = llm.configure_key(candidate)
-            except (ValueError, RuntimeError):
+            except (ValueError, RuntimeError, OSError):
                 return self.send_json(400, {"error": "The key was not accepted or no supported model is available. Check the provider key and permissions."})
             finally:
                 candidate = None
@@ -710,72 +710,19 @@ class Handler(BaseHTTPRequestHandler):
             if cmd == "discover":
                 if not consume_ai_budget(s, 2):
                     return self.send_json(429, {"error": "AI action budget reached for this hour"})
-                run_id = agent_orchestrator.start_discovery()
-                return self.send_json(202, {"message": "Discovery agent queued. It runs in the background every three hours after setup.", "run_id": run_id})
-            if cmd == "sprite-status":
                 try:
-                    client = sprites_runtime.SpritesClient()
-                    template_name = os.environ.get("SPRITES_TESTER_TEMPLATE", "hw-playwright-template")
-                    builder_name = os.environ.get("SPRITES_BUILDER_SPRITE", "mcp-flyhack-docker-verify")
-                    checkpoint_id = os.environ.get("SPRITES_TESTER_CHECKPOINT", "")
-                    shared_token = os.environ.get("SPRITES_WORKER_SHARED_TOKEN", "")
-                    template = client.get_sprite(template_name)
-                    builder = client.get_sprite(builder_name)
-                    services = client.list_services(template_name)
-                    checkpoints = client.list_checkpoints(template_name)
-                    grants = client.list_service_grants()
-                    tester_policy = client.get_network_policy(template_name).get("rules", [])
-                    builder_policy = client.get_network_policy(builder_name).get("rules", [])
-                    grant = next((g for g in grants if g.get("id") == "hw-builder-to-tester"), None)
-                    service = services.get("test-runner", {}) if isinstance(services, dict) else {}
-                    service_endpoint = service.get("endpoint") or {}
-                    problems = []
-                    if (template.get("config") or {}).get("image_url") != sprites_runtime.PLAYWRIGHT_IMAGE:
-                        problems.append("Playwright image mismatch")
-                    if "hw-tester" not in (template.get("labels") or []):
-                        problems.append("Tester label missing")
-                    if (template.get("config") or {}).get("ephemeral_disk"):
-                        problems.append("Template must use durable storage before forking")
-                    if service_endpoint.get("port") != 8090:
-                        problems.append("Private test-runner service missing")
-                    if not checkpoint_id or not any(x.get("id") == checkpoint_id for x in checkpoints):
-                        problems.append("Checkpoint missing or stale")
-                    if "hw-builder" not in (builder.get("labels") or []):
-                        problems.append("Builder label missing")
-                    if not grant or (
-                        grant.get("service_name") != "test-runner"
-                        or grant.get("source") != {"labels_all": ["hw-builder"]}
-                        or grant.get("target") != {"labels_all": ["hw-tester"]}
-                    ):
-                        problems.append("Builder-to-Tester service grant missing or mis-scoped")
-                    if len(shared_token) < 32:
-                        problems.append("Worker authentication token missing")
-                    if not any(r.get("action") == "deny" and r.get("domain") == "*" for r in tester_policy):
-                        problems.append("Tester egress policy is not deny-all")
-                    if not any(
-                        r.get("action") == "allow"
-                        and r.get("domain") == "*.sprite.internal"
-                        and r.get("methods") == ["POST"]
-                        and r.get("paths") == ["/run"]
-                        for r in builder_policy
-                    ):
-                        problems.append("Builder egress policy is not restricted to private test POST")
-                    return self.send_json(
-                        200 if not problems else 503,
-                        {"message": "Sprites 2 ready." if not problems else "Sprites 2 setup incomplete: " + "; ".join(problems)},
-                    )
-                except (sprites_runtime.SpritesError, ValueError):
-                    return self.send_json(
-                        503,
-                        {"error": "Sprites API is not configured or is unavailable. No local QA fallback was run."},
-                    )
-            info = brain.get(hid, "info")
-            if not info or not brain.approved(
-                hid, "register", brain.approval_artifact(hid, "register")
-            ):
-                return self.send_json(
-                    403, {"error": "Approve registration review first"}
-                )
+                    run_id = agent_orchestrator.start_discovery()
+                except RuntimeError as exc:
+                    return self.send_json(503, {"error": str(exc)})
+                return self.send_json(202, {"message": "Discovery agent queued. It runs in the background every three hours after setup.", "run_id": run_id})
+            if cmd == "build":
+                if not consume_ai_budget(s, 12):
+                    return self.send_json(429, {"error": "AI action budget reached for this hour"})
+                try:
+                    run_id = agent_orchestrator.start_project(hid)
+                except (ValueError, PermissionError, RuntimeError) as exc:
+                    return self.send_json(403, {"error": str(exc)})
+                return self.send_json(202, {"message": "The six-agent pipeline has started. Watch the activity timeline for real state changes.", "run_id": run_id})
             return self.send_json(400, {"error": "Unsupported action"})
         return self.send_json(404, {"error": "Not found"})
 
