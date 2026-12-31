@@ -21,7 +21,7 @@ import broker
 import sprites_runtime
 import vault
 from brain import Brain
-from auth_security import LoginRateLimiter, verify_password
+from auth_security import LoginRateLimiter, valid_password_hash, verify_password
 
 HOST = os.environ.get("HW_BIND", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8080"))
@@ -35,7 +35,7 @@ ALLOWED_HOSTS = {
     for x in os.environ.get("HW_ALLOWED_HOSTS", "").split(",")
     if x.strip()
 }
-CONFIGURED = (bool(PASSWORD_HASH) and len(SESSION_KEY) >= 32 and len(TURNSTILE_SITE_KEY) >= 10 and len(TURNSTILE_SECRET_KEY) >= 20 and len(VAULT_KEY) >= 40 and bool(ALLOWED_HOSTS))
+CONFIGURED = (valid_password_hash(PASSWORD_HASH) and len(SESSION_KEY) >= 32 and len(TURNSTILE_SITE_KEY) >= 10 and len(TURNSTILE_SECRET_KEY) >= 20 and len(VAULT_KEY) >= 40 and bool(ALLOWED_HOSTS))
 if CONFIGURED:
     try:
         vault._fernet()
