@@ -26,6 +26,14 @@ CATALOG = {
         "spends API credit",
         "platform.openai.com; use a project key and budget",
     ),
+    "gemini": (
+        "https://generativelanguage.googleapis.com",
+        "x-goog-api-key",
+        "",
+        "AI + web search",
+        "spends Google AI Studio API quota",
+        "aistudio.google.com; create an API key and review usage limits",
+    ),
     "resend": (
         "https://api.resend.com",
         "authorization",
