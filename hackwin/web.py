@@ -92,7 +92,7 @@ const $=id=>document.getElementById(id);function buildWordfield(){const root=$('
 let toastTimer=0;function showAgentToast(){const el=$('agentToast');el.classList.remove('hidden','dismiss');clearTimeout(toastTimer);toastTimer=setTimeout(()=>{el.classList.add('dismiss');setTimeout(()=>el.classList.add('hidden'),320)},5000)}
 function toggleDrawer(open){const d=$('drawer'),s=$('drawerScrim'),b=$('drawerToggle');d.classList.toggle('open',open);s.classList.toggle('open',open);b.setAttribute('aria-expanded',String(open))}
 function setTheme(dark){document.documentElement.classList.toggle('dark',dark)}
-$('drawerToggle').addEventListener('click',()=>toggleDrawer(!$('drawer').classList.contains('open')));$('drawerScrim').addEventListener('click',()=>toggleDrawer(false));document.querySelectorAll('[data-scroll]').forEach(b=>b.addEventListener('click',()=>{toggleDrawer(false);$(b.dataset.scroll).scrollIntoView({behavior:'smooth'})}));$('themeToggle').addEventListener('click',()=>setTheme(!document.documentElement.classList.contains('dark')));$('moonToggle').addEventListener('click',()=>setTheme(!document.documentElement.classList.contains('dark')));document.querySelectorAll('[data-agent]').forEach(b=>b.addEventListener('click',()=>{$('agentDetail').textContent=b.dataset.agent+' · Setup is pending until the required provider and permissions are connected.'}));buildWordfield();
+$('drawerToggle').addEventListener('click',()=>toggleDrawer(!$('drawer').classList.contains('open')));$('drawerScrim').addEventListener('click',()=>toggleDrawer(false));document.querySelectorAll('[data-scroll]').forEach(b=>b.addEventListener('click',()=>{toggleDrawer(false);$(b.dataset.scroll).scrollIntoView({behavior:'smooth'})}));$('themeToggle').addEventListener('click',()=>setTheme(!document.documentElement.classList.contains('dark')));$('moonToggle').addEventListener('click',()=>setTheme(!document.documentElement.classList.contains('dark')));document.querySelectorAll('[data-agent]').forEach(b=>b.addEventListener('click',()=>{$('agentDetail').textContent=b.dataset.agent+' · Setup is pending until its required permissions and workspace tools are configured.'}));buildWordfield();
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:body?JSON.stringify(body):undefined,credentials:'same-origin'});let j={};try{j=await r.json()}catch{}if(r.status===401&&path!=='/auth/login'){showLogin();throw Error('Session expired')}if(!r.ok)throw Error(j.error||'Request failed');return j}
 function note(s){$('notice').textContent=s;$('notice').classList.remove('hidden')}
 function showLogin(){$('login').classList.remove('hidden');$('app').classList.add('hidden');$('logout').hidden=true;$('wordfield').classList.remove('faded')}
@@ -534,7 +534,6 @@ class Handler(BaseHTTPRequestHandler):
         hid = data.get("hid")
         if path not in (
             "/api/action",
-            "/api/provider/connect",
             "/auth/logout",
         ) and not safe_hid(hid):
             return self.send_json(400, {"error": "Invalid project id"})
