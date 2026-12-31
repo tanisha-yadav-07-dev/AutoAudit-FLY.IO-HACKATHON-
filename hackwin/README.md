@@ -1,6 +1,6 @@
 # Hackathon Win
 
-A private, human-gated hackathon research and build workspace. It discovers candidate hackathons, researches official requirements, helps refine an idea, proposes narrowly scoped provider access, generates code, runs isolated Playwright QA, and prepares a submission pack. **It does not auto-register, publish, or submit.** Registration and final submission remain manual.
+A private, human-gated hackathon research and build workspace. It performs scheduled three-hour discovery, researches official requirements, helps refine an idea, proposes narrowly scoped provider access, generates code, runs isolated Playwright QA, and prepares a submission pack. **It does not auto-register, publish, or submit.** Registration and final submission remain manual.
 
 ## Execution architecture and connector choice
 
@@ -20,6 +20,20 @@ Dockerfile.tester is the reproducible custom-image definition. The bootstrap cur
 ### What is not yet complete
 
 The current repo has discovery, research, idea coaching, API requirement validation, a shared SQLite brain, approvals, code generation and LLM review roles. The Sprites integration adds the isolated Tester + Playwright evidence path. **Independent persistent Architect, Backend, Frontend and Security Sprites are not yet implemented.** The current Builder Sprite is a private bridge, not a full builder agent. Actual hackathon registration is not automated; the owner registers manually after Gate 1.
+
+## Agent skills and scheduled discovery
+
+The uploaded skill references are mapped into reviewed, role-specific guidance in `skillbook.py` rather than injecting entire Markdown files into every prompt. This keeps irrelevant framework examples and embedded instructions out of agent context.
+
+- Builder: TDD + security guidance.
+- Security, UI/UX and reliability reviewers: security + verification + E2E guidance.
+- Discovery and research: evidence verification + security guidance.
+- API requirement reviewer: least-privilege security guidance.
+- Submission packager: verification + E2E guidance.
+
+All retrieved pages, uploaded documents, skill references and model output remain untrusted data. Deterministic validators and human approval gates remain authoritative.
+
+The server schedules discovery every three hours by default. The interval can be overridden with `HW_DISCOVERY_INTERVAL_SECONDS` (bounded between 15 minutes and 24 hours). A run is skipped until an Anthropic or OpenAI provider is connected; failures are recorded as safe status codes, not raw provider responses. Manual discovery uses the same lock and resets the next scheduled time. Discovery only creates candidate records—it never registers or submits.
 
 ## Human approval gates
 
@@ -117,6 +131,8 @@ The Google OAuth web client must register the exact redirect URI above. The appl
 - sprite_builder_bridge.py — narrow private Builder-to-Tester service caller
 - runner.py — local Unix-socket supervisor for optional local preview
 - agents.py — discovery, research, idea coaching, requirements and build orchestration
+- skillbook.py — reviewed role-specific skill guidance derived from the uploaded TDD, security, verification and E2E skill files
+- scheduler.py — persisted three-hour discovery schedule and overlap prevention
 - brain.py — SQLite shared state and approvals
 - vault.py — encrypted provider key vault
 - broker.py — exact-scope local provider gateway
