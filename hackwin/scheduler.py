@@ -66,7 +66,7 @@ class DiscoveryScheduler:
     def _provider_ready(self):
         connected = vault.load()
         selected = os.environ.get("LLM") or next(
-            (name for name in ("anthropic", "openai") if name in connected), None
+            (name for name in ("anthropic", "openai", "gemini") if name in connected), None
         )
         return selected in ("anthropic", "openai") and selected in connected
 
