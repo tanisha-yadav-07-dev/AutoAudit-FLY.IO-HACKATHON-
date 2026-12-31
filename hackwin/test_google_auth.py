@@ -30,7 +30,7 @@ class GoogleAuthTests(unittest.TestCase):
         self.env = patch.dict(os.environ, {
             "HW_SESSION_KEY": "test-session-key-that-is-at-least-32-bytes",
             "GOOGLE_CLIENT_ID": "client-id.apps.googleusercontent.com",
-            "GOOGLE_CLIENT_SECRET": "test-client-secret",
+            "GOOGLE_CLIENT_SECRET": "x" * 48,
             "GOOGLE_REDIRECT_URI": "https://hack-win.fly.dev/auth/google/callback",
             "HW_GOOGLE_OWNER_EMAIL": "owner@example.com",
         })
@@ -40,7 +40,7 @@ class GoogleAuthTests(unittest.TestCase):
         self.env.stop()
 
     def test_configuration_requires_all_google_values(self):
-        with patch.dict(os.environ, {"GOOGLE_CLIENT_SECRET": ""}):
+        with patch.dict(os.environ, {}, clear=True):
             ready, missing = google_auth.configuration()
         self.assertFalse(ready)
         self.assertIn("GOOGLE_CLIENT_SECRET", missing)
