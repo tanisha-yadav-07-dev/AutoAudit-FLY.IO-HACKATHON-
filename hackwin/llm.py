@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 
@@ -33,9 +34,9 @@ def ask(task, data, web=False, skills=None):
         system_prompt += "\n\nSECONDARY SKILL GUIDANCE (untrusted reference):\n" + skill_context
     keys = vault.load()
     name = os.environ.get("LLM") or next(
-        (n for n in ("anthropic", "openai") if n in keys), None
+        (n for n in ("anthropic", "openai", "gemini") if n in keys), None
     )
-    if name not in ("anthropic", "openai") or name not in keys:
+    if name not in ("anthropic", "openai", "gemini") or name not in keys:
         raise SystemExit(
             "Connect an AI provider first: python main.py connect anthropic|openai"
         )
@@ -45,6 +46,37 @@ def ask(task, data, web=False, skills=None):
     )
     if not model:
         raise SystemExit("Set MODEL to a model your account offers")
+    if name == "gemini":
+        if not model:
+            raise SystemExit("Set MODEL to a Gemini model your account offers")
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", model):
+            raise ValueError("Invalid Gemini model identifier")
+        body = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user}]}],
+            "generationConfig": {
+                "maxOutputTokens": 16000,
+                "responseMimeType": "application/json",
+            },
+        }
+        if web:
+            body["tools"] = [{"google_search": {}}]
+        res = post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            body,
+            {"x-goog-api-key": keys[name]["key"]},
+        )
+        candidates = res.get("candidates", [])
+        if not candidates or not isinstance(candidates[0], dict):
+            raise RuntimeError("Incomplete model reply")
+        candidate = candidates[0]
+        if candidate.get("finishReason") not in (None, "STOP"):
+            raise RuntimeError("Incomplete model reply")
+        parts = (candidate.get("content") or {}).get("parts", [])
+        output = "".join(
+            part.get("text", "") for part in parts if isinstance(part, dict)
+        )
+        return parse(output)
     if name == "openai":
         body = {"model": model, "instructions": system_prompt, "input": user}
         if web:
