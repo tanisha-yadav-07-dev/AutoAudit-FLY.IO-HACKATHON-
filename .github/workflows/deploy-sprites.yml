@@ -1,0 +1,121 @@
+name: Deploy Hackathon Win to Sprites
+
+on:
+  push:
+    branches:
+      - main
+      - integration/current-main-turnstile-google-auth
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hack-win-sprites-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check scoped Sprites credential
+        id: credential
+        env:
+          SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
+        run: |
+          set +x
+          if [ -n "$SPRITE_TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::SPRITE_TOKEN is required. Add a narrowly scoped Sprites token as a GitHub Actions secret."
+            exit 1
+          fi
+
+      - name: Checkout source
+        if: steps.credential.outputs.available == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned flyctl
+        if: steps.credential.outputs.available == 'true'
+        uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be
+        with:
+          version: 0.5.46
+
+      - name: Start the target Sprite
+        if: steps.credential.outputs.available == 'true'
+        env:
+          SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
+        run: |
+          set +x
+          echo "::add-mask::$SPRITE_TOKEN"
+          flyctl sprites start -o tanisha-490 -s mcp-hack-win-pr9
+
+      - name: Package repository source without local secrets
+        if: steps.credential.outputs.available == 'true'
+        run: |
+          set +x
+          tar -czf "$RUNNER_TEMP/hackwin-source.tar.gz" \
+            --exclude='.git' \
+            --exclude='.pytest_cache' \
+            --exclude='**/__pycache__' \
+            --exclude='.env' \
+            --exclude='.env.*' \
+            --exclude='**/.env' \
+            --exclude='**/.env.*' \
+            .
+
+      - name: Transfer source and validate Python
+        if: steps.credential.outputs.available == 'true'
+        env:
+          SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
+        run: |
+          set +x
+          echo "::add-mask::$SPRITE_TOKEN"
+          flyctl sprites exec -o tanisha-490 -s mcp-hack-win-pr9 --no-port-forward \
+            --file "$RUNNER_TEMP/hackwin-source.tar.gz:/tmp/hackwin-source.tar.gz" \
+            -- bash -lc '
+              set -eu
+              mkdir -p /home/sprite/Flyhack
+              tar -xzf /tmp/hackwin-source.tar.gz -C /home/sprite/Flyhack
+              cd /home/sprite/Flyhack
+              python3 -m pip install --disable-pip-version-check --no-cache-dir -r hackwin/requirements.txt
+              python3 -m py_compile hackwin/*.py
+            '
+
+      - name: Restart the Sprite HTTP service
+        if: steps.credential.outputs.available == 'true'
+        env:
+          SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
+        run: |
+          set +x
+          echo "::add-mask::$SPRITE_TOKEN"
+          flyctl sprites services start -o tanisha-490 -s mcp-hack-win-pr9 http
+
+      - name: Publish the landing-page URL
+        if: steps.credential.outputs.available == 'true'
+        env:
+          SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
+        run: |
+          set +x
+          echo "::add-mask::$SPRITE_TOKEN"
+          flyctl sprites config update -o tanisha-490 -s mcp-hack-win-pr9 --url-auth public --public-service http
+
+      - name: Verify public UI and protected routes
+        if: steps.credential.outputs.available == 'true'
+        run: |
+          set +x
+          URL="https://mcp-hack-win-pr9-cannf.sprites.app"
+          for attempt in $(seq 1 18); do
+            if curl --fail --silent --show-error "$URL/" -o "$RUNNER_TEMP/hackwin-home.html"; then
+              break
+            fi
+            sleep 5
+          done
+          grep -q "Hackathon Win" "$RUNNER_TEMP/hackwin-home.html"
+          curl --fail --silent --show-error "$URL/healthz" | grep -q '"status": "ok"'
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$URL/admin")" = "404"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$URL/workspace")" = "302"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$URL/auth/status")" = "200"

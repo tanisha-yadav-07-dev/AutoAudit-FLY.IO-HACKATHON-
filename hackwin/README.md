@@ -1,49 +1,70 @@
-# Hackathon Win — public landing prototype
+# Hack Win
 
-This branch changes the deployed entry point to a public, read-only landing page.
+Hack Win is a private, single-owner hackathon workspace. The public landing page is served at `/`; the authenticated control room is served at `/workspace`.
 
-## Public experience
+## Entry and authentication
 
-- No password, account, Turnstile challenge, API key, or login is required to view the landing page.
-- The hero contains an interactive word-search puzzle.
-- The six-agent workflow is presented as a horizontal scroll sequence on desktop and a touch-scroll card rail on smaller screens.
-- A navigation drawer and light/dark theme control are included.
-- A cookie-preference notice offers Accept, Reject, and a readable policy; it stores only the preference in browser local storage. The page currently sets no HTTP cookies and loads no optional analytics or advertising trackers.
-- The page uses local HTML, CSS and JavaScript only; it loads no third-party scripts, fonts, images, analytics, or remote assets.
+1. The landing UI loads without exposing workspace APIs.
+2. The user completes a Cloudflare Turnstile challenge with action `signup`.
+3. The browser posts the one-use token to `POST /auth/google/start`.
+4. The server redeems the token with Cloudflare Siteverify and checks `success`, exact action, and exact request hostname. Verification errors fail closed.
+5. Only then does the server start Google OpenID Connect with state, nonce, and PKCE.
+6. The callback validates Google's ID-token signature, issuer, audience, nonce, verified email, and the configured owner email.
+7. A short-lived, signed, HttpOnly, Secure, SameSite session is issued. Its session ID is also stored in SQLite so logout/revocation is enforced server-side.
 
-## Security boundary
+There is no admin-password route or public setup route. The workspace is only available at `/workspace` after a valid Google session. The configured owner email is the only admitted Google identity.
 
-The current runtime starts only `public.py`. It serves `/` and `/healthz`; other paths return 404 and POST requests return 405. It does not start the legacy workspace server, runner, provider vault, agent execution, or repository operations. No credentials are required to render this public page.
+## Required Sprites runtime configuration
 
-**This is a public UI prototype, not yet the multi-user Hackathon Win product.** User accounts, per-user model configuration, GitHub App authorization, isolated project workspaces, agent execution, durable tenant-scoped storage, and approval workflows must be implemented and independently tested before they are exposed.
+The code reads secrets from the Sprite service environment. Do not place values in Git, browser storage, logs, or chat.
 
-## Runtime
+- `HW_TURNSTILE_SITE_KEY`
+- `HW_TURNSTILE_SECRET_KEY`
+- `HW_SESSION_KEY` (at least 32 characters)
+- `HW_ALLOWED_HOSTS` (must include `mcp-hack-win-pr9-cannf.sprites.app`)
+- `GOOGLE_CLIENT_ID`
+- `GOOGLE_CLIENT_SECRET`
+- `GOOGLE_REDIRECT_URI` (exactly `https://mcp-hack-win-pr9-cannf.sprites.app/auth/google/callback`)
+- `HW_GOOGLE_OWNER_EMAIL`
+- `VAULT_KEY` (needed for the encrypted provider-key vault)
 
-The Fly image now copies only `hackwin/public.py`. It does not install Playwright or copy the legacy owner console, runner, vault, agent modules, or their dependencies into the public web image. Those source files remain in the repository for controlled refactoring, but are not part of the public container.
+The current Sprite preview has the landing UI running, but Google OIDC and Turnstile secrets have not been configured in this Sprite. Sign-in is therefore unavailable and protected workspace routes remain fail-closed. The preview's Sprite-level URL authentication is still enabled until the GitHub deployment workflow can apply the public-preview setting with its scoped `SPRITE_TOKEN`.
 
-The container runs the standard-library public server as an unprivileged UID/GID 10001. No startup shell script, admin-password check, session key, Turnstile check, provider key, or agent process is required to render the UI. The page applies a per-response CSP nonce and security headers. It has no write routes and no access to project data or secrets.
+## GitHub-to-Sprites deployment
 
-## Local preview
+The deployment workflow is `.github/workflows/deploy-sprites.yml`; the old Fly app deployment workflow has been removed. It checks out the repository, packages source while excluding local environment files, transfers it to the fixed Sprite, validates Python, restarts the HTTP service, sets the landing URL to public, and verifies the UI and protected routes.
 
-From `hackwin/`:
+Create a short-lived, Sprite-scoped token from a logged-in Fly CLI session and store it only as the GitHub repository Actions secret `SPRITE_TOKEN`:
 
 ```bash
-python public.py
+fly tokens create sprites --org tanisha-490 --name hack-win-github-actions --expiry 2160h --sprite mcp-hack-win-pr9=exec,fs,services,start,update
 ```
 
-Open `http://127.0.0.1:8080`.
+The token is limited to this Sprite and the actions needed for deployment. Do not paste it into chat or commit it.
 
-## Before enabling the product workspace
+## Runtime and isolation
 
-1. Implement individual user authentication and server-side authorization.
-2. Enforce tenant ownership on every project, file, event, and agent action.
-3. Implement a GitHub App so each customer grants access only to selected repositories.
-4. Use isolated, disposable build/test environments and short-lived scoped credentials.
-5. Store model credentials encrypted per user; never expose them to browser code or agent prompts unnecessarily.
-6. Add rate limits, audit events, CSRF protection, strict origin validation, and abuse controls to every state-changing route.
-7. Run unit, integration, browser, dependency, and security tests before deployment.
-8. Require explicit user approval before pushing, merging, deploying, or submitting externally.
+- The intended container entrypoint in `start.sh` launches the isolated runner with an empty environment, then starts the web process as the unprivileged `pwuser`.
+- The allowlisted skill documents under `skills/` are copied into the container for the Builder, Security & Engineering Quality, and UI & Tests roles.
+- Provider credentials remain server-side and are encrypted by the vault.
+- Agent actions retain explicit approval gates. Registration and external submission remain manual.
+- The landing entry point uses a per-response CSP nonce and allows only the Cloudflare Turnstile origin required by the widget. No `unsafe-inline` script policy is added.
+- Turnstile verification is bounded by request size, rate-limited before OAuth, and fails closed on upstream errors.
 
-## Agent skills (source only; not started by the public page)
+The current Sprite preview is running the web UI directly; the isolated privileged runner and full builder execution have not yet been enabled or validated on this Sprite. Do not treat the preview as a complete production workspace until that boundary is restored and tested.
 
-The uploaded skill documents are preserved and mapped under [`skills/`](skills/README.md). `skill_registry.py` loads only fixed allowlisted paths and attaches the matching instructions to Builder, Security & Engineering Quality, UI & Tests, and Demo Video preparation. Discovery and Idea Conceiver use dedicated domain role contracts rather than unrelated generic coding skills. The public Fly image intentionally excludes this agent code until multi-user authorization and tenant isolation are complete.
+## Persistence warning
+
+The current Sprite preview stores SQLite state and workspace files under `/home/sprite/.local/state/hackwin` on the Sprite's persistent filesystem. No independent backup or restore procedure has been verified. Use checkpoints and a tested backup/restore plan before storing important project data.
+
+## Local checks
+
+From the repository root:
+
+```bash
+python -m unittest discover -s hackwin -p 'test_*.py'
+ruff check hackwin
+bandit -q -r hackwin
+```
+
+The production container image is built from the root `Dockerfile`; the isolated Playwright tester image is built separately from `hackwin/Dockerfile.tester`.
