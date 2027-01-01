@@ -41,10 +41,30 @@ jobs:
       - name: Build production Fly dashboard image
         working-directory: .
         run: docker build --pull --tag hackwin-ci:latest .
-      - name: Verify public image is minimal and non-root
+      - name: Verify full workspace image and isolated runner boundary
         working-directory: .
         run: |
-          test "$(docker image inspect --format '{{.Config.User}}' hackwin-ci:latest)" = "10001:10001"
-          docker run --rm --entrypoint python hackwin-ci:latest -c "from pathlib import Path; files=sorted(p.name for p in Path('/app').iterdir()); assert files == ['public.py'], files"
+          test "$(docker image inspect --format '{{json .Config.Entrypoint}}' hackwin-ci:latest)" = '["/usr/local/bin/start.sh"]'
+          docker run --rm --entrypoint python hackwin-ci:latest -c "from pathlib import Path; root=Path('/app'); required=['web.py','public.py','google_auth.py','turnstile.py','agents.py','brain.py','skill_registry.py','runner.py']; missing=[name for name in required if not (root/name).is_file()]; assert not missing, missing; assert (root/'skills/security-review/SKILL.md').is_file(); assert (root/'skills/tdd-workflow/SKILL.md').is_file(); assert (root/'skills/e2e-testing/SKILL.md').is_file()"
+          docker run --rm --entrypoint sh hackwin-ci:latest -c "grep -q 'env -i' /usr/local/bin/start.sh && grep -q 'setpriv --reuid=pwuser' /usr/local/bin/start.sh"
+      - name: Smoke test public UI and protected routes
+        working-directory: .
+        run: |
+          docker run --rm -d --name hackwin-smoke -p 127.0.0.1:18080:8080 -e HW_BIND=0.0.0.0 -e PORT=8080 hackwin-ci:latest
+          trap 'docker rm -f hackwin-smoke >/dev/null 2>&1 || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:18080/ -o /tmp/hackwin-home.html; then break; fi
+            sleep 1
+          done
+          grep -q 'class="cf-turnstile"' /tmp/hackwin-home.html
+          grep -q 'data-action="signup"' /tmp/hackwin-home.html
+          grep -q 'Continue with Google' /tmp/hackwin-home.html
+          if grep -Eiq 'Admin password|Unlock workspace|Workspace setup required' /tmp/hackwin-home.html; then
+            echo "Legacy password gate is present in the public UI."
+            exit 1
+          fi
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/workspace)" = "302"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/auth/google/start)" = "405"
+          curl --fail --silent http://127.0.0.1:18080/healthz | grep -q '"status":"ok"'
       - name: Build isolated Playwright Tester image
         run: docker build --pull --file Dockerfile.tester --tag hackwin-tester-ci:latest .
