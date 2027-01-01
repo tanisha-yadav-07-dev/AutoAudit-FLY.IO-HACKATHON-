@@ -131,6 +131,8 @@ const desktop=()=>window.matchMedia('(min-width: 851px)').matches&&!window.match
 function update(){if(!desktop()){track.style.transform='none';fill.style.width='0';return}const max=Math.max(0,track.scrollWidth-window.innerWidth+parseFloat(getComputedStyle(section).paddingLeft||0));const rect=section.getBoundingClientRect();const travel=Math.max(1,section.offsetHeight-window.innerHeight);const p=Math.min(1,Math.max(0,-rect.top/travel));track.style.transform='translate3d('+(-max*p)+'px,0,0)';fill.style.width=(p*100)+'%';hint.textContent=p>=.99?'Continue scrolling ↓':'Scroll to explore →'}
 let ticking=false;function onScroll(){if(!ticking){requestAnimationFrame(()=>{update();ticking=false});ticking=true}}
 window.addEventListener('scroll',onScroll,{passive:true});window.addEventListener('resize',update);update();
+const params=new URLSearchParams(window.location.search);
+if(params.has('auth'))document.getElementById('signupStatus').textContent='Google sign-in failed. Complete the Cloudflare check and try again.';
 const signupForm=document.getElementById('signupForm');
 const signupStarted=Date.now();
 if(signupForm)signupForm.addEventListener('submit',()=>{document.getElementById('signupElapsed').value=String(Date.now()-signupStarted)});
