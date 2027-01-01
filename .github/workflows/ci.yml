@@ -56,15 +56,19 @@ jobs:
             if curl --fail --silent http://127.0.0.1:18080/ -o /tmp/hackwin-home.html; then break; fi
             sleep 1
           done
-          grep -q 'class="cf-turnstile"' /tmp/hackwin-home.html
-          grep -q 'data-action="signup"' /tmp/hackwin-home.html
-          grep -q 'Continue with Google' /tmp/hackwin-home.html
+          grep -q 'class="cf-turnstile"' /tmp/hackwin-home.html || { echo "Turnstile widget missing"; grep -n -E 'signup|Turnstile' /tmp/hackwin-home.html | head -20; docker logs hackwin-smoke; exit 1; }
+          grep -q 'data-action="signup"' /tmp/hackwin-home.html || { echo "Turnstile signup action missing"; docker logs hackwin-smoke; exit 1; }
+          grep -q 'Continue with Google' /tmp/hackwin-home.html || { echo "Google button missing"; docker logs hackwin-smoke; exit 1; }
           if grep -Eiq 'Admin password|Unlock workspace|Workspace setup required' /tmp/hackwin-home.html; then
             echo "Legacy password gate is present in the public UI."
             exit 1
           fi
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/workspace)" = "302"
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/auth/google/start)" = "405"
-          curl --fail --silent http://127.0.0.1:18080/healthz | grep -q '"status":"ok"'
+          WORKSPACE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/workspace)"
+          echo "Unauthenticated workspace status: $WORKSPACE_STATUS"
+          test "$WORKSPACE_STATUS" = "302" || { docker logs hackwin-smoke; exit 1; }
+          START_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/auth/google/start)"
+          echo "GET Google start status: $START_STATUS"
+          test "$START_STATUS" = "405" || { docker logs hackwin-smoke; exit 1; }
+          curl --fail --silent http://127.0.0.1:18080/healthz | grep -q '"status":"ok"' || { docker logs hackwin-smoke; exit 1; }
       - name: Build isolated Playwright Tester image
         run: docker build --pull --file Dockerfile.tester --tag hackwin-tester-ci:latest .
