@@ -36,7 +36,8 @@ footer{border-top:1px solid var(--line);padding:28px clamp(22px,5vw,76px);displa
 @media(max-width:850px){.hero{grid-template-columns:1fr;padding-top:130px;gap:45px}.puzzle-wrap{max-width:560px;width:100%;margin:auto}.hero-meta{margin-top:35px}.after{grid-template-columns:1fr}.agents-scroll{height:auto}.agents-sticky{position:relative;height:auto;overflow:visible}.agents-top{align-items:flex-start;flex-direction:column}.track-viewport{overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:30px}.track{transform:none!important}.agent-card{scroll-snap-align:start;width:min(82vw,340px);height:390px}.progress-line{display:none}}
 @media(max-width:520px){.topbar{height:66px;padding:0 16px}.top-note{display:none}.hero{padding:112px 20px 55px}.hero h1{font-size:55px}.hero-meta{gap:15px}.hero-meta b{font-size:16px}.puzzle-wrap{padding:16px}.letter{font-size:16px}.section-intro{padding:70px 20px 30px}.agents-top{padding:26px 20px 18px}.track-viewport{padding-left:20px;padding-right:20px}.agent-card{min-height:350px}.after{padding:70px 20px}.principles{grid-template-columns:1fr 1fr}footer{padding:24px 20px;gap:15px;flex-direction:column}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.drawer-panel{transition:none}.letter{transition:none}.track-viewport{overflow-x:auto;scroll-snap-type:x mandatory}.agent-card{scroll-snap-align:start}}
-</style>
+.signup-inline{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,.85fr);gap:18px;align-items:center;max-width:650px;margin-top:22px;padding:18px;border:1px solid var(--line);background:var(--panel)}.signup-heading strong{display:block;font-family:var(--serif);font-size:22px;font-weight:400;margin:7px 0}.signup-heading p,.signup-status{font-size:11px;line-height:1.6;color:var(--muted);margin:5px 0}.signup-inline form{min-width:0}.signup-submit{width:100%;margin-top:12px}.signup-submit:disabled{opacity:.55;cursor:not-allowed}.signup-honeypot{position:absolute!important;left:-10000px!important;width:1px!important;height:1px!important;overflow:hidden!important}@media(max-width:700px){.signup-inline{grid-template-columns:1fr;gap:12px}.signup-inline .cf-turnstile{min-height:65px}}</style>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -51,6 +52,16 @@ footer{border-top:1px solid var(--line);padding:28px clamp(22px,5vw,76px);displa
 <h1>Make your next<br><em>big idea</em> count.</h1>
 <p class="hero-copy">Find the right hackathon. Shape an idea worth building. Turn it into a tested project and a demo you can stand behind.</p>
 <div class="hero-actions"><a class="primary" href="#agents">Meet your six agents</a><a class="text-link" href="#method">How it works</a></div>
+<div class="signup-inline" id="signup">
+  <div class="signup-heading"><span class="eyebrow">Private workspace</span><strong>Start with a verified sign-in.</strong><p>Complete the Cloudflare check, then continue with Google. Only the configured Google account can enter.</p></div>
+  <form id="signupForm" method="post" action="/auth/google/start">
+    <div class="cf-turnstile" data-sitekey="__TURNSTILE_SITE_KEY__" data-action="signup" data-theme="light"></div>
+    <input type="hidden" name="elapsed_ms" id="signupElapsed" value="0">
+    <label class="signup-honeypot" aria-hidden="true">Leave this empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+    <button class="primary signup-submit" type="submit" __GOOGLE_DISABLED__>Continue with Google</button>
+    <p class="signup-status" id="signupStatus">__GOOGLE_AUTH_NOTE__</p>
+  </form>
+</div>
 <div class="hero-meta"><div><b>01—06</b>Focused agents</div><div><b>Human-led</b>Every key decision</div><div><b>Proof first</b>Build, test, show</div></div>
 </div>
 <div class="puzzle-wrap" aria-label="Interactive hackathon word search">
@@ -120,7 +131,10 @@ const desktop=()=>window.matchMedia('(min-width: 851px)').matches&&!window.match
 function update(){if(!desktop()){track.style.transform='none';fill.style.width='0';return}const max=Math.max(0,track.scrollWidth-window.innerWidth+parseFloat(getComputedStyle(section).paddingLeft||0));const rect=section.getBoundingClientRect();const travel=Math.max(1,section.offsetHeight-window.innerHeight);const p=Math.min(1,Math.max(0,-rect.top/travel));track.style.transform='translate3d('+(-max*p)+'px,0,0)';fill.style.width=(p*100)+'%';hint.textContent=p>=.99?'Continue scrolling ↓':'Scroll to explore →'}
 let ticking=false;function onScroll(){if(!ticking){requestAnimationFrame(()=>{update();ticking=false});ticking=true}}
 window.addEventListener('scroll',onScroll,{passive:true});window.addEventListener('resize',update);update();
-})();
+const signupForm=document.getElementById('signupForm');
+const signupStarted=Date.now();
+if(signupForm)signupForm.addEventListener('submit',()=>{document.getElementById('signupElapsed').value=String(Date.now()-signupStarted)});
+})(); 
 </script>
 </body>
 </html>"""
