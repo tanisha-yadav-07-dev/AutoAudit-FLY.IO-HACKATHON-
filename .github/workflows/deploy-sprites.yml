@@ -32,15 +32,6 @@ jobs:
             exit 1
           fi
 
-      - name: Start the target Sprite
-        if: steps.credential.outputs.available == 'true'
-        env:
-          SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
-        run: |
-          set +x
-          echo "::add-mask::$SPRITE_TOKEN"
-          flyctl sprites start -o tanisha-490 -s mcp-hack-win-pr9
-
       - name: Checkout source
         if: steps.credential.outputs.available == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -52,6 +43,15 @@ jobs:
         uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be
         with:
           version: 0.5.46
+
+      - name: Start the target Sprite
+        if: steps.credential.outputs.available == 'true'
+        env:
+          SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
+        run: |
+          set +x
+          echo "::add-mask::$SPRITE_TOKEN"
+          flyctl sprites start -o tanisha-490 -s mcp-hack-win-pr9
 
       - name: Package repository source without local secrets
         if: steps.credential.outputs.available == 'true'
