@@ -54,12 +54,15 @@ jobs:
         run: |
           for attempt in $(seq 1 18); do
             if curl --fail --silent --show-error https://hack-win.fly.dev/ -o /tmp/hack-win-home.html; then
-              grep -q "Hack Win" /tmp/hack-win-home.html
+              grep -q "Make your next" /tmp/hack-win-home.html
               grep -q "Continue with Google" /tmp/hack-win-home.html
-              if grep -q "Admin password" /tmp/hack-win-home.html; then
+              grep -q 'class="cf-turnstile"' /tmp/hack-win-home.html
+              grep -q 'data-action="signup"' /tmp/hack-win-home.html
+              if grep -Eiq 'Admin password|Unlock workspace' /tmp/hack-win-home.html; then
                 echo "Legacy password authentication UI must not ship."
                 exit 1
               fi
+              test "$(curl --silent --output /dev/null --write-out '%{http_code}' https://hack-win.fly.dev/workspace)" = "302"
               exit 0
             fi
             sleep 10
