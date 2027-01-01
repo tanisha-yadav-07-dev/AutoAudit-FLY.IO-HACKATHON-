@@ -38,7 +38,7 @@ jobs:
         run: |
           sudo groupadd --system pwuser || true
           sudo env PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" "$(command -v python)" runner_integration_test.py
-      - name: Build production Fly dashboard image
+      - name: Build dashboard container image (CI only)
         working-directory: .
         run: docker build --pull --tag hackwin-ci:latest .
       - name: Verify full workspace image and isolated runner boundary
