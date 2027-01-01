@@ -32,7 +32,7 @@ def verify_signup(token, hostname):
         method="POST",
     )
     try:
-        with urlopen(request, timeout=8) as response:
+        with urlopen(request, timeout=8) as response:  # nosec B310 - fixed Cloudflare HTTPS endpoint only
             raw = response.read(MAX_RESPONSE + 1)
         if len(raw) > MAX_RESPONSE:
             return False
