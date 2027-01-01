@@ -27,8 +27,8 @@ jobs:
           if [ -n "$SPRITE_TOKEN" ]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
           else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::SPRITE_TOKEN is not configured; Sprites deployment is skipped."
+            echo "::error::SPRITE_TOKEN is required. Add a narrowly scoped Sprites token as a GitHub Actions secret."
+            exit 1
           fi
 
       - name: Checkout source
