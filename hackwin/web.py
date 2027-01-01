@@ -1,8 +1,8 @@
 """Authenticated, human-gated web console. No API keys are ever returned to the browser."""
 
 import hashlib
-import html
 import hmac
+import html
 import json
 import os
 import secrets
@@ -17,11 +17,11 @@ from urllib.parse import parse_qs, urlparse
 
 import agents
 import broker
-import public
-import turnstile
 import google_auth
+import public
 import scheduler
 import sprites_runtime
+import turnstile
 import vault
 from brain import Brain
 
