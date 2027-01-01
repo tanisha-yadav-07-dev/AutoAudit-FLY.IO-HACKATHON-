@@ -24,12 +24,22 @@ jobs:
         env:
           SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
         run: |
+          set +x
           if [ -n "$SPRITE_TOKEN" ]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
           else
             echo "::error::SPRITE_TOKEN is required. Add a narrowly scoped Sprites token as a GitHub Actions secret."
             exit 1
           fi
+
+      - name: Start the target Sprite
+        if: steps.credential.outputs.available == 'true'
+        env:
+          SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
+        run: |
+          set +x
+          echo "::add-mask::$SPRITE_TOKEN"
+          flyctl sprites start -o tanisha-490 -s mcp-hack-win-pr9
 
       - name: Checkout source
         if: steps.credential.outputs.available == 'true'
@@ -46,6 +56,7 @@ jobs:
       - name: Package repository source without local secrets
         if: steps.credential.outputs.available == 'true'
         run: |
+          set +x
           tar -czf "$RUNNER_TEMP/hackwin-source.tar.gz" \
             --exclude='.git' \
             --exclude='.pytest_cache' \
@@ -61,6 +72,8 @@ jobs:
         env:
           SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
         run: |
+          set +x
+          echo "::add-mask::$SPRITE_TOKEN"
           flyctl sprites exec -o tanisha-490 -s mcp-hack-win-pr9 --no-port-forward \
             --file "$RUNNER_TEMP/hackwin-source.tar.gz:/tmp/hackwin-source.tar.gz" \
             -- bash -lc '
@@ -76,17 +89,24 @@ jobs:
         if: steps.credential.outputs.available == 'true'
         env:
           SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
-        run: flyctl sprites services restart -o tanisha-490 -s mcp-hack-win-pr9 http
+        run: |
+          set +x
+          echo "::add-mask::$SPRITE_TOKEN"
+          flyctl sprites services start -o tanisha-490 -s mcp-hack-win-pr9 http
 
       - name: Publish the landing-page URL
         if: steps.credential.outputs.available == 'true'
         env:
           SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
-        run: flyctl sprites config update -o tanisha-490 -s mcp-hack-win-pr9 --url-auth public --public-service http
+        run: |
+          set +x
+          echo "::add-mask::$SPRITE_TOKEN"
+          flyctl sprites config update -o tanisha-490 -s mcp-hack-win-pr9 --url-auth public --public-service http
 
       - name: Verify public UI and protected routes
         if: steps.credential.outputs.available == 'true'
         run: |
+          set +x
           URL="https://mcp-hack-win-pr9-cannf.sprites.app"
           for attempt in $(seq 1 18); do
             if curl --fail --silent --show-error "$URL/" -o "$RUNNER_TEMP/hackwin-home.html"; then
