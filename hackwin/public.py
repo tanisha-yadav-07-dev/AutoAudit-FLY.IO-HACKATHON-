@@ -133,6 +133,8 @@ let ticking=false;function onScroll(){if(!ticking){requestAnimationFrame(()=>{up
 window.addEventListener('scroll',onScroll,{passive:true});window.addEventListener('resize',update);update();
 const params=new URLSearchParams(window.location.search);
 if(params.has('auth'))document.getElementById('signupStatus').textContent='Google sign-in failed. Complete the Cloudflare check and try again.';
+const params=new URLSearchParams(window.location.search);
+if(params.has('auth'))document.getElementById('signupStatus').textContent='Google sign-in failed. Complete the Cloudflare check and try again.';
 const signupForm=document.getElementById('signupForm');
 const signupStarted=Date.now();
 if(signupForm)signupForm.addEventListener('submit',()=>{document.getElementById('signupElapsed').value=String(Date.now()-signupStarted)});
