@@ -171,7 +171,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         nonce = secrets.token_urlsafe(18)
-        page = PAGE.replace("__NONCE__", nonce)
+        page = PAGE.replace("<style>", '<style nonce="' + nonce + '">').replace("__NONCE__", nonce)
         body = page.encode("utf-8")
         self.send_response(200)
         self._send_security_headers(nonce)
