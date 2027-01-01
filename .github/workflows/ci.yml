@@ -46,7 +46,7 @@ jobs:
         run: |
           test "$(docker image inspect --format '{{json .Config.Entrypoint}}' hackwin-ci:latest)" = '["/usr/local/bin/start.sh"]'
           docker run --rm --entrypoint python hackwin-ci:latest -c "from pathlib import Path; root=Path('/app'); required=['web.py','public.py','google_auth.py','turnstile.py','agents.py','brain.py','skill_registry.py','runner.py']; missing=[name for name in required if not (root/name).is_file()]; assert not missing, missing; assert (root/'skills/security-review/SKILL.md').is_file(); assert (root/'skills/tdd-workflow/SKILL.md').is_file(); assert (root/'skills/e2e-testing/SKILL.md').is_file()"
-          docker run --rm --entrypoint sh hackwin-ci:latest -c "test \"$(grep -c 'env -i' /usr/local/bin/start.sh)\" -eq 2 && grep -q 'setpriv --reuid=pwuser' /usr/local/bin/start.sh && ! grep -Eq 'FLY_PASSWORD|HW_ADMIN_PASSWORD' /usr/local/bin/start.sh"
+          docker run --rm --entrypoint sh hackwin-ci:latest -c 'test "$(grep -c "env -i" /usr/local/bin/start.sh)" -eq 2 && grep -q "setpriv --reuid=pwuser" /usr/local/bin/start.sh && ! grep -Eq "FLY_PASSWORD|HW_ADMIN_PASSWORD" /usr/local/bin/start.sh'
       - name: Smoke test public UI and protected routes
         working-directory: .
         run: |
