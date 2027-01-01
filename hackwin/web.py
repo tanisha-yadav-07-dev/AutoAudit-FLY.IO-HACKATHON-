@@ -399,6 +399,10 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         if path == "/":
             return self.send_landing_page()
+        if path == "/healthz":
+            return self.send_json(200, {"status": "ok"})
+        if path == "/admin":
+            return self.send_json(404, {"error": "Not found"})
         if path == "/workspace":
             if not CONFIGURED or not valid_session(self):
                 return self.send_redirect("/")
