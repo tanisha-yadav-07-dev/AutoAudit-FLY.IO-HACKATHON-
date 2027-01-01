@@ -34,6 +34,14 @@ Not yet implemented:
 - Findings must identify evidence, confidence, scope and verification status.
 - A scan is not a security certification.
 
+## Sprites 2 deployment target
+
+The separate Hackathon Win workspace in `hackwin/` is deployed to Sprites 2, not to a conventional Fly app. GitHub Actions uses `.github/workflows/deploy-sprites.yml` to transfer the checked-out source to the existing Sprite, restart its HTTP service and verify the landing page and protected routes. The workflow requires a narrowly scoped repository secret named `SPRITE_TOKEN`; it fails clearly when that secret is absent.
+
+The current preview URL is https://mcp-hack-win-pr9-cannf.sprites.app. Sprite-level URL authentication remains enabled until the deployment workflow can apply the public-preview setting with the scoped token. Google OIDC and Turnstile configuration are separate runtime requirements; workspace access remains fail-closed until those values are configured.
+
+The AutoAudit application described above is still an early foundation and is not the application served by this Hackathon Win preview.
+
 ## Local development
 
 Requires Python 3.11+.
@@ -49,15 +57,10 @@ uvicorn app.main:app --reload
 
 API docs are available at `/docs` in local development only.
 
-## Fly.io
-
-Fly.io deployment configuration will be added after the Sprite runtime and isolated worker design are verified. The Fly.io Sprite must host the agent runtime; a conventional web deployment alone does not satisfy the hackathon's Sprite requirement.
-
 ## Responsible use
 
 Only audit applications and repositories you own or are explicitly authorized to test. Do not submit production credentials, customer data, or secrets.
 
-
 ## Separate subproject: Hackathon Win
 
-The `hackwin/` directory contains a separate human-gated hackathon research and build control room, with its own security model, tests, Dockerfile and Fly configuration. It is not part of the AutoAudit application described above. See [`hackwin/README.md`](hackwin/README.md) for its deployment and security notes.
+The `hackwin/` directory contains a separate human-gated hackathon research and build control room, with its own security model, tests, Dockerfile and Sprites deployment workflow. See [`hackwin/README.md`](hackwin/README.md) for its runtime and security notes.
