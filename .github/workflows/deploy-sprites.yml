@@ -22,7 +22,7 @@ jobs:
       - name: Check scoped Sprites credential
         id: credential
         env:
-          SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
+          FLY_API_TOKEN: ${{ secrets.SPRITE_TOKEN }}
         run: |
           if [ -n "$SPRITE_TOKEN" ]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
@@ -59,7 +59,7 @@ jobs:
       - name: Transfer source and validate Python
         if: steps.credential.outputs.available == 'true'
         env:
-          SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
+          FLY_API_TOKEN: ${{ secrets.SPRITE_TOKEN }}
         run: |
           flyctl sprites exec -o tanisha-490 -s mcp-hack-win-pr9 --no-port-forward \
             --file "$RUNNER_TEMP/hackwin-source.tar.gz:/tmp/hackwin-source.tar.gz" \
@@ -75,14 +75,14 @@ jobs:
       - name: Restart the Sprite HTTP service
         if: steps.credential.outputs.available == 'true'
         env:
-          SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
+          FLY_API_TOKEN: ${{ secrets.SPRITE_TOKEN }}
         run: flyctl sprites services restart -o tanisha-490 -s mcp-hack-win-pr9 http
 
       - name: Publish the landing-page URL
         if: steps.credential.outputs.available == 'true'
         env:
-          SPRITE_TOKEN: ${{ secrets.SPRITE_TOKEN }}
-        run: flyctl sprites config update -o tanisha-490 -s mcp-hack-win-pr9 --url-auth public
+          FLY_API_TOKEN: ${{ secrets.SPRITE_TOKEN }}
+        run: flyctl sprites config update -o tanisha-490 -s mcp-hack-win-pr9 --url-auth public --public-service http
 
       - name: Verify public UI and protected routes
         if: steps.credential.outputs.available == 'true'
