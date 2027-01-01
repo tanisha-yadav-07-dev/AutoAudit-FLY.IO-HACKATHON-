@@ -59,13 +59,17 @@ jobs:
               grep -q 'id="cookieAccept"' /tmp/hack-win-home.html
               grep -q 'id="cookieReject"' /tmp/hack-win-home.html
               grep -q 'id="cookiePolicy"' /tmp/hack-win-home.html
-              if grep -Eiq 'Workspace setup required|<input[^>]+type=["'\''"]password' /tmp/hack-win-home.html; then
-                echo "The public page still exposes an admin/password gate."
+              grep -q 'class="cf-turnstile"' /tmp/hack-win-home.html
+              grep -q 'data-action="signup"' /tmp/hack-win-home.html
+              grep -q "Continue with Google" /tmp/hack-win-home.html
+              if grep -Eiq 'Admin password|Unlock workspace|Workspace setup required' /tmp/hack-win-home.html; then
+                echo "The public page still exposes a legacy password gate."
                 exit 1
               fi
               curl --fail --silent --show-error https://hack-win.fly.dev/healthz | grep -q '"status":"ok"'
               test "$(curl --silent --output /dev/null --write-out '%{http_code}' https://hack-win.fly.dev/admin)" = "404"
-              test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST https://hack-win.fly.dev/)" = "405"
+              test "$(curl --silent --output /dev/null --write-out '%{http_code}' https://hack-win.fly.dev/workspace)" = "302"
+              test "$(curl --silent --output /dev/null --write-out '%{http_code}' https://hack-win.fly.dev/auth/google/start)" = "405"
               exit 0
             fi
             sleep 10
