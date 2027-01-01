@@ -1,5 +1,14 @@
-# Build only the public landing page into the Fly dashboard image.
-*
-!Dockerfile
-!hackwin
-!hackwin/public.py
+# Keep the complete application source and its allowlisted skill documents.
+.git
+.github
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+workspace/
+data/
+*.zip
+.env
+.env.*
