@@ -1,6 +1,7 @@
 """Authenticated, human-gated web console. No API keys are ever returned to the browser."""
 
 import hashlib
+import html
 import hmac
 import json
 import os
@@ -12,10 +13,12 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import agents
 import broker
+import public
+import turnstile
 import google_auth
 import scheduler
 import sprites_runtime
@@ -32,6 +35,8 @@ ALLOWED_HOSTS = {
 AUTH_READY, AUTH_MISSING = google_auth.configuration()
 REDIRECT_HOST = urlparse(os.environ.get("GOOGLE_REDIRECT_URI", "")).hostname or ""
 CONFIGURED = AUTH_READY and bool(ALLOWED_HOSTS) and REDIRECT_HOST.lower() in ALLOWED_HOSTS
+TURNSTILE_SITE_KEY = os.environ.get("HW_TURNSTILE_SITE_KEY", "").strip()
+TURNSTILE_READY = bool(TURNSTILE_SITE_KEY and os.environ.get("HW_TURNSTILE_SECRET_KEY", "").strip())
 if not CONFIGURED:
     missing = list(AUTH_MISSING)
     if not ALLOWED_HOSTS:
@@ -48,12 +53,30 @@ brain = Brain(os.environ.get("BRAIN_PATH", "brain.db"))
 discovery_scheduler = None
 sessions = {}  # Ephemeral per-process rate counters; not the authentication authority.
 lock = threading.RLock()
+signup_lock = threading.Lock()
+signup_attempts = {}
 preview_lock = threading.RLock()
 gateway_servers = {}
 RUNNER_SOCKET = os.environ.get("RUNNER_SOCKET", "/run/hw-runner.sock")
 TTL = google_auth.SESSION_TTL
 MAX_BODY = 16_384
 AI_BUDGET_PER_HOUR = 24
+
+
+def allow_signup(ip):
+    now = time.monotonic()
+    with signup_lock:
+        if len(signup_attempts) > 2048:
+            for key, hits in list(signup_attempts.items()):
+                if not hits or now - hits[-1] > 600:
+                    signup_attempts.pop(key, None)
+        hits = [stamp for stamp in signup_attempts.get(ip, []) if now - stamp < 600]
+        if len(hits) >= 5:
+            signup_attempts[ip] = hits
+            return False
+        hits.append(now)
+        signup_attempts[ip] = hits
+        return True
 
 
 def consume_ai_budget(session, units):
@@ -74,7 +97,7 @@ let csrf='',active='';
 const $=id=>document.getElementById(id);
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:body?JSON.stringify(body):undefined,credentials:'same-origin'});let j={};try{j=await r.json()}catch{}if(r.status===401){showLogin();throw Error('Session expired')}if(!r.ok)throw Error(j.error||'Request failed');return j}
 function note(s){$('notice').textContent=s;$('notice').classList.remove('hidden')}
-function showLogin(){$('login').classList.remove('hidden');$('publicPreview').classList.remove('hidden');$('app').classList.add('hidden');$('logout').hidden=true}
+function showLogin(){window.location.assign('/')}
 function showApp(c){csrf=c;$('login').classList.add('hidden');$('publicPreview').classList.add('hidden');$('app').classList.remove('hidden');$('logout').hidden=false;refresh()}
 if(new URLSearchParams(location.search).get('auth')==='failed')$('loginError').classList.remove('hidden');
 async function logout(){try{await api('/auth/logout',{})}finally{csrf='';showLogin()}}
@@ -301,6 +324,45 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_landing_page(self):
+        nonce = secrets.token_urlsafe(18)
+        page = (
+            public.PAGE.replace("__NONCE__", nonce)
+            .replace("__TURNSTILE_SITE_KEY__", html.escape(TURNSTILE_SITE_KEY, quote=True))
+            .replace("<style>", f'<style nonce="{nonce}">')
+        )
+        enabled = CONFIGURED and TURNSTILE_READY
+        page = page.replace("__GOOGLE_DISABLED__", "" if enabled else "disabled")
+        if not TURNSTILE_READY:
+            note = "Cloudflare verification is not configured. Sign-in is disabled."
+        elif not CONFIGURED:
+            note = "Google sign-in setup is incomplete. The workspace remains locked until the owner configures Google OAuth."
+        else:
+            note = "Protected by Cloudflare Turnstile. Google access is limited to the configured account."
+        page = page.replace("__GOOGLE_AUTH_NOTE__", html.escape(note))
+        body = page.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Strict-Transport-Security", "max-age=31536000")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        self.send_header(
+            "Content-Security-Policy",
+            f"default-src 'self'; script-src 'self' 'nonce-{nonce}' https://challenges.cloudflare.com; "
+            f"style-src 'self' 'nonce-{nonce}'; img-src 'self'; "
+            "connect-src 'self' https://challenges.cloudflare.com; "
+            "frame-src https://challenges.cloudflare.com; object-src 'none'; "
+            "base-uri 'none'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests",
+        )
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def origin_ok(self):
         raw_host = self.headers.get("Host", "").lower()
         host = raw_host.split(":", 1)[0]
@@ -320,6 +382,16 @@ class Handler(BaseHTTPRequestHandler):
             raise TypeError("Invalid request")
         return value
 
+    def read_form(self):
+        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if content_type != "application/x-www-form-urlencoded":
+            raise ValueError("Invalid form content type")
+        n = int(self.headers.get("Content-Length", "0"))
+        if n < 0 or n > 8192:
+            raise ValueError("Request too large")
+        raw = self.rfile.read(n)
+        return parse_qs(raw.decode("utf-8", "strict"), keep_blank_values=True, max_num_fields=16)
+
     def handle_error(self, request, client_address):
         # Suppress default tracebacks; request failures must not disclose internals.
         print("web request failed")
@@ -328,8 +400,14 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         if path == "/":
+            return self.send_landing_page()
+        if path == "/workspace":
+            if not CONFIGURED or not valid_session(self):
+                return self.send_redirect("/")
             return self.send_page()
-        if path in ("/auth/google/start", "/auth/google/callback") and not CONFIGURED:
+        if path == "/auth/google/start":
+            return self.send_json(405, {"error": "Cloudflare verification is required"})
+        if path == "/auth/google/callback" and not CONFIGURED:
             return self.send_json(503, {"error": "Google sign-in is not configured"})
         if path == "/auth/google/start":
             try:
@@ -351,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not claims:
                     raise google_auth.AuthError("Session creation failed")
                 brain.create_auth_session(claims["sid"], claims["sub"], claims["exp"])
-                return self.send_redirect("/", session_cookie=token, clear_oauth=True)
+                return self.send_redirect("/workspace", session_cookie=token, clear_oauth=True)
             except (google_auth.AuthError, sqlite3.Error, ValueError):
                 return self.send_redirect("/?auth=failed", clear_oauth=True, clear_session=True)
         if path == "/auth/status":
@@ -449,6 +527,28 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self.origin_ok():
             return self.send_json(403, {"error": "Origin rejected"})
+        if path == "/auth/google/start":
+            if not TURNSTILE_READY:
+                return self.send_json(503, {"error": "Cloudflare verification is not configured"})
+            try:
+                form = self.read_form()
+                token = form.get("cf-turnstile-response", [""])[0]
+                website = form.get("website", [""])[0]
+                elapsed = int(form.get("elapsed_ms", ["0"])[0])
+            except (ValueError, UnicodeDecodeError):
+                return self.send_json(400, {"error": "Invalid sign-in request"})
+            if website or elapsed < 1200:
+                return self.send_json(403, {"error": "Automated sign-in rejected"})
+            if not allow_signup(self.client_address[0]):
+                return self.send_json(429, {"error": "Too many sign-in attempts. Try again later."})
+            hostname = self.headers.get("Host", "").split(":", 1)[0].lower()
+            if not turnstile.verify_signup(token, hostname):
+                return self.send_json(403, {"error": "Cloudflare verification failed. Complete the check and try again."})
+            try:
+                destination, state_cookie = google_auth.create_login()
+                return self.send_redirect(destination, oauth_cookie=state_cookie)
+            except google_auth.AuthError:
+                return self.send_json(503, {"error": "Google sign-in is temporarily unavailable"})
         try:
             data = self.read_json()
         except (ValueError, json.JSONDecodeError):
