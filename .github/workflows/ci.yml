@@ -69,6 +69,6 @@ jobs:
           START_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/auth/google/start)"
           echo "GET Google start status: $START_STATUS"
           test "$START_STATUS" = "405" || { docker logs hackwin-smoke; exit 1; }
-          curl --fail --silent http://127.0.0.1:18080/healthz | grep -q '"status":"ok"' || { docker logs hackwin-smoke; exit 1; }
+          curl --fail --silent http://127.0.0.1:18080/healthz | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' || { echo "Health endpoint did not return status ok"; docker logs hackwin-smoke; exit 1; }
       - name: Build isolated Playwright Tester image
         run: docker build --pull --file Dockerfile.tester --tag hackwin-tester-ci:latest .
