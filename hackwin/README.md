@@ -1,49 +1,57 @@
-# Hackathon Win — public landing prototype
+# Hack Win
 
-This branch changes the deployed entry point to a public, read-only landing page.
+Hack Win is a private, single-owner hackathon workspace. The public landing page is served at `/`; the authenticated control room is served at `/workspace`.
 
-## Public experience
+## Entry and authentication
 
-- No password, account, Turnstile challenge, API key, or login is required to view the landing page.
-- The hero contains an interactive word-search puzzle.
-- The six-agent workflow is presented as a horizontal scroll sequence on desktop and a touch-scroll card rail on smaller screens.
-- A navigation drawer and light/dark theme control are included.
-- A cookie-preference notice offers Accept, Reject, and a readable policy; it stores only the preference in browser local storage. The page currently sets no HTTP cookies and loads no optional analytics or advertising trackers.
-- The page uses local HTML, CSS and JavaScript only; it loads no third-party scripts, fonts, images, analytics, or remote assets.
+1. The landing UI loads without exposing workspace APIs.
+2. The user completes a Cloudflare Turnstile challenge with action `signup`.
+3. The browser posts the one-use token to `POST /auth/google/start`.
+4. The server redeems the token with Cloudflare Siteverify and checks `success`, exact action, and exact request hostname. Verification errors fail closed.
+5. Only then does the server start Google OpenID Connect with state, nonce, and PKCE.
+6. The callback validates Google's ID-token signature, issuer, audience, nonce, verified email, and the configured owner email.
+7. A short-lived, signed, HttpOnly, Secure, SameSite session is issued. Its session ID is also stored in SQLite so logout/revocation is enforced server-side.
 
-## Security boundary
+There is no admin-password route or public setup route. The workspace is only available at `/workspace` after a valid Google session. The configured owner email is the only admitted Google identity.
 
-The current runtime starts only `public.py`. It serves `/` and `/healthz`; other paths return 404 and POST requests return 405. It does not start the legacy workspace server, runner, provider vault, agent execution, or repository operations. No credentials are required to render this public page.
+## Required Fly secrets
 
-**This is a public UI prototype, not yet the multi-user Hackathon Win product.** User accounts, per-user model configuration, GitHub App authorization, isolated project workspaces, agent execution, durable tenant-scoped storage, and approval workflows must be implemented and independently tested before they are exposed.
+The code reads secrets from the server environment. Do not place values in Git, browser storage, logs, or chat.
 
-## Runtime
+- `HW_TURNSTILE_SITE_KEY`
+- `HW_TURNSTILE_SECRET_KEY`
+- `HW_SESSION_KEY` (at least 32 characters)
+- `HW_ALLOWED_HOSTS` (must include `hack-win.fly.dev`)
+- `GOOGLE_CLIENT_ID`
+- `GOOGLE_CLIENT_SECRET`
+- `GOOGLE_REDIRECT_URI` (exactly `https://hack-win.fly.dev/auth/google/callback`)
+- `HW_GOOGLE_OWNER_EMAIL`
+- `VAULT_KEY` (used by the encrypted provider-key vault)
 
-The Fly image now copies only `hackwin/public.py`. It does not install Playwright or copy the legacy owner console, runner, vault, agent modules, or their dependencies into the public web image. Those source files remain in the repository for controlled refactoring, but are not part of the public container.
+The Turnstile site and secret keys, session key, vault key, and allowed-host configuration were present in the inspected Fly app. Google OAuth client credentials and the owner email were not present at inspection time. Until those four Google settings are configured, the landing UI remains available but the Google sign-in button is disabled and the workspace stays locked.
 
-The container runs the standard-library public server as an unprivileged UID/GID 10001. No startup shell script, admin-password check, session key, Turnstile check, provider key, or agent process is required to render the UI. The page applies a per-response CSP nonce and security headers. It has no write routes and no access to project data or secrets.
+## Runtime and isolation
 
-## Local preview
+- The root Docker image runs the full workspace, not only the static landing page.
+- The allowlisted skill documents under `skills/` are copied into the image for the Builder, Security & Engineering Quality, and UI & Tests roles.
+- The runner starts with a clean environment and does not inherit Fly application secrets.
+- The web process runs as the unprivileged `pwuser`; provider credentials remain server-side and are encrypted by the vault.
+- Agent actions retain explicit approval gates. Registration and external submission remain manual.
+- The public entry point uses a per-response CSP nonce and allows only the Cloudflare Turnstile origin required by the widget. No `unsafe-inline` script policy is added.
+- Turnstile verification is bounded by request size, rate-limited before OAuth, and fails closed on upstream errors.
 
-From `hackwin/`:
+## Persistence warning
+
+The runtime writes SQLite state, encrypted provider keys, and workspace files under `/data`. The inspected Fly app currently has no mounted persistent volume. Without a Fly volume mounted at `/data`, these files can be lost when the machine is replaced or its ephemeral disk is reset. Do not treat this deployment as durable production storage until persistent storage and backup/restore are configured.
+
+## Local checks
+
+From the repository root:
 
 ```bash
-python public.py
+python -m unittest discover -s hackwin -p 'test_*.py'
+ruff check hackwin
+bandit -q -r hackwin
 ```
 
-Open `http://127.0.0.1:8080`.
-
-## Before enabling the product workspace
-
-1. Implement individual user authentication and server-side authorization.
-2. Enforce tenant ownership on every project, file, event, and agent action.
-3. Implement a GitHub App so each customer grants access only to selected repositories.
-4. Use isolated, disposable build/test environments and short-lived scoped credentials.
-5. Store model credentials encrypted per user; never expose them to browser code or agent prompts unnecessarily.
-6. Add rate limits, audit events, CSRF protection, strict origin validation, and abuse controls to every state-changing route.
-7. Run unit, integration, browser, dependency, and security tests before deployment.
-8. Require explicit user approval before pushing, merging, deploying, or submitting externally.
-
-## Agent skills (source only; not started by the public page)
-
-The uploaded skill documents are preserved and mapped under [`skills/`](skills/README.md). `skill_registry.py` loads only fixed allowlisted paths and attaches the matching instructions to Builder, Security & Engineering Quality, UI & Tests, and Demo Video preparation. Discovery and Idea Conceiver use dedicated domain role contracts rather than unrelated generic coding skills. The public Fly image intentionally excludes this agent code until multi-user authorization and tenant isolation are complete.
+The production image is built from the root `Dockerfile`; the isolated Playwright tester image is built separately from `hackwin/Dockerfile.tester`.
