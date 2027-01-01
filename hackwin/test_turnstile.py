@@ -22,7 +22,7 @@ class _Response:
 
 class TurnstileSignupTests(unittest.TestCase):
     def setUp(self):
-        self.env = patch.dict(os.environ, {"HW_TURNSTILE_SECRET_KEY": "test-secret"})
+        self.env = patch.dict(os.environ, {"HW_TURNSTILE_SECRET_KEY": "x" * 48})
         self.env.start()
 
     def tearDown(self):
@@ -58,7 +58,7 @@ class TurnstileSignupTests(unittest.TestCase):
 
     @patch("turnstile.urlopen")
     def test_rejects_missing_secret_without_network_call(self, mocked):
-        with patch.dict(os.environ, {"HW_TURNSTILE_SECRET_KEY": ""}):
+        with patch.dict(os.environ, {}, clear=True):
             self.assertFalse(turnstile.verify_signup("fresh-token", "hack-win.fly.dev"))
         mocked.assert_not_called()
 
