@@ -43,6 +43,6 @@ def verify_signup(token, hostname):
             and result.get("action") == "signup"
             and result.get("hostname") == hostname
         )
-    except Exception:
+    except (OSError, ValueError, TypeError):
         # Siteverify outage, timeout, invalid JSON, or upstream failure: fail closed.
         return False
